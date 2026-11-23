@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+{% include '_head.html' %}
+<title>{{ t('처음 설정') }} · Linuxplorer</title>
+</head>
+<body class="auth">
+<div class="auth-top">
+  <button class="btn ghost" data-act="lang">{{ icon('globe') }}<span>{{ 'English' if lang == 'ko' else '한국어' }}</span></button>
+  <button class="ibtn" data-act="theme-mode" aria-label="{{ t('라이트 / 다크 모드') }}">{{ icon('moon') }}</button>
+</div>
+<main class="auth-card wide">
+  <img class="auth-logo" src="{{ asset('icons/icon.svg') }}" alt="" width="60" height="60">
+  <h1>{{ t('Linuxplorer 시작하기') }}</h1>
+  <p class="auth-sub">{{ t('관리자 계정을 만들면 바로 사용할 수 있습니다. 설정 파일을 손으로 고칠 필요가 없습니다.') }}</p>
+
+  <form id="setupForm" class="auth-form" autocomplete="off" novalidate>
+    <label for="code">{{ t('설정 코드') }}</label>
+    <input class="input code" id="code" name="code" type="text" required maxlength="32" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" autofocus>
+    <p class="field-hint">{{ t('서버를 시작한 터미널(또는 로그)에 표시됩니다. 서버에서 이 명령으로도 볼 수 있습니다:') }} <code>./linuxplorer setup-code</code></p>
+    <label for="username">{{ t('아이디') }}</label>
+    <input class="input" id="username" name="username" type="text" required maxlength="64" autocomplete="username" autocapitalize="off" spellcheck="false" value="admin">
+    <label for="password">{{ t('비밀번호') }}</label>
+    <input class="input" id="password" name="password" type="password" required maxlength="256" autocomplete="new-password">
+    <div class="strength" id="strength"><span></span><span></span><span></span><span></span><em id="strengthText"></em></div>
+    <label for="password2">{{ t('비밀번호 확인') }}</label>
+    <input class="input" id="password2" name="password2" type="password" required maxlength="256" autocomplete="new-password">
+    <p class="form-error" id="setupError" role="alert" hidden></p>
+    <button class="btn primary block" type="submit">{{ t('계정 만들고 시작') }}</button>
+  </form>
+  <p class="auth-hint">{{ t('비밀번호는 서버에 해시로만 저장됩니다. 로그인한 뒤 설정에서 2단계 인증과 패스키를 추가할 수 있습니다.') }}</p>
+</main>
+<p class="auth-foot">Linuxplorer {{ version }}</p>
+<div id="layer"></div><div class="toasts" id="toasts"></div>
+<script src="{{ asset('js/core.js') }}" defer></script>
+<script src="{{ asset('js/auth.js') }}" defer></script>
+</body>
+</html>

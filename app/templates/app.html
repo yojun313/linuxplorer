@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+{% include '_head.html' %}
+<title>Linuxplorer</title>
+<script type="application/json" id="boot">{{ json_block(boot) }}</script>
+</head>
+<body class="app">
+<aside class="sidebar" id="sidebar" aria-label="{{ t('탐색') }}">
+  <div class="side-head">
+    <a class="brand" href="/explorer/view" data-nav="root"><img src="{{ asset('icons/icon.svg') }}" alt="" width="32" height="32"><span class="brand-name">Linuxplorer</span></a>
+    <button class="ibtn only-mobile" data-act="sidebar-close" aria-label="{{ t('닫기') }}">{{ icon('x') }}</button>
+  </div>
+  <nav class="side-scroll">
+    <div class="side-group" id="sidePlaces"></div>
+    <div class="side-label" id="favLabel" hidden>{{ t('즐겨찾기') }}</div>
+    <div class="side-group" id="sideFavs"></div>
+    <div class="side-label">{{ t('폴더') }}</div>
+    <div class="tree" id="tree"></div>
+  </nav>
+  <div class="side-foot">
+    <div class="storage" id="storage" hidden>
+      <div class="storage-row"><span id="storageText"></span><span id="storagePct"></span></div>
+      <div class="meter"><span id="storageBar"></span></div>
+    </div>
+    <div class="side-user">
+      <button class="user-chip" data-act="settings" title="{{ t('설정') }}"><span class="avatar" id="avatar"></span><span class="user-name" id="userName"></span></button>
+      <button class="ibtn" data-act="theme-mode" title="{{ t('라이트 / 다크 모드') }}" aria-label="{{ t('라이트 / 다크 모드') }}">{{ icon('moon') }}</button>
+      <button class="ibtn" data-act="settings" title="{{ t('설정') }}" aria-label="{{ t('설정') }}">{{ icon('settings') }}</button>
+      <button class="ibtn" data-act="logout" title="{{ t('로그아웃') }}" aria-label="{{ t('로그아웃') }}">{{ icon('logout') }}</button>
+    </div>
+  </div>
+</aside>
+<button class="scrim" id="scrim" data-act="sidebar-close" aria-label="{{ t('닫기') }}" hidden></button>
+
+<main class="main" id="main">
+  <header class="topbar">
+    <button class="ibtn" data-act="sidebar-toggle" aria-label="{{ t('사이드바') }}" title="{{ t('사이드바') }}">{{ icon('sidebar') }}</button>
+    <div class="nav-btns">
+      <button class="ibtn" data-act="back" aria-label="{{ t('뒤로') }}" title="{{ t('뒤로') }}">{{ icon('arrow-left') }}</button>
+      <button class="ibtn only-desktop" data-act="forward" aria-label="{{ t('앞으로') }}" title="{{ t('앞으로') }}">{{ icon('arrow-right') }}</button>
+      <button class="ibtn" data-act="up" id="btnUp" aria-label="{{ t('상위 폴더') }}" title="{{ t('상위 폴더') }}">{{ icon('arrow-up') }}</button>
+      <button class="ibtn only-desktop" data-act="refresh" aria-label="{{ t('새로고침') }}" title="{{ t('새로고침') }}">{{ icon('refresh') }}</button>
+    </div>
+    <div class="crumbs" id="crumbs" title="{{ t('경로를 직접 입력하려면 빈 곳을 클릭하세요') }}"></div>
+    <input class="path-input" id="pathInput" type="text" spellcheck="false" autocomplete="off" aria-label="{{ t('경로') }}" hidden>
+    <form class="search" id="searchForm" role="search">
+      {{ icon('search') }}
+      <input id="searchInput" type="search" placeholder="{{ t('파일과 폴더 검색') }}" aria-label="{{ t('파일과 폴더 검색') }}" autocomplete="off" enterkeyhint="search">
+      <kbd class="only-desktop">/</kbd>
+    </form>
+  </header>
+
+  <div class="toolbar" id="toolbar">
+    <div class="tb-left">
+      <button class="btn primary" data-act="new-menu" id="btnNew">{{ icon('plus') }}<span>{{ t('새로 만들기') }}</span></button>
+      <button class="btn" data-act="upload" id="btnUpload">{{ icon('upload') }}<span>{{ t('업로드') }}</span></button>
+      <span class="tb-title" id="viewTitle"></span>
+    </div>
+    <div class="tb-right">
+      <input class="zoom only-desktop" id="zoom" type="range" min="96" max="240" step="8" aria-label="{{ t('크기') }}" hidden>
+      <button class="btn ghost" data-act="sort-menu" id="btnSort" title="{{ t('정렬') }}">{{ icon('sort') }}<span class="only-desktop" id="sortLabel"></span></button>
+      <div class="seg" role="group" aria-label="{{ t('보기 방식') }}">
+        <button class="ibtn" data-act="view-list" data-view="list" title="{{ t('목록') }}" aria-label="{{ t('목록') }}">{{ icon('list') }}</button>
+        <button class="ibtn" data-act="view-grid" data-view="grid" title="{{ t('격자') }}" aria-label="{{ t('격자') }}">{{ icon('grid') }}</button>
+      </div>
+      <button class="ibtn only-desktop" data-act="preview-toggle" id="btnPreview" title="{{ t('미리보기 창') }}" aria-label="{{ t('미리보기 창') }}">{{ icon('panel') }}</button>
+      <button class="ibtn" data-act="more-menu" title="{{ t('더보기') }}" aria-label="{{ t('더보기') }}">{{ icon('more') }}</button>
+    </div>
+  <div class="selbar" id="selbar" hidden>
+      <button class="ibtn" data-act="select-none" aria-label="{{ t('선택 해제') }}">{{ icon('x') }}</button>
+      <strong id="selCount"></strong>
+      <div class="sel-actions" id="selActions"></div>
+    </div>
+  </div>
+
+  <div class="banner" id="banner" hidden></div>
+
+  <div class="workspace">
+    <section class="content" id="content" tabindex="0" aria-label="{{ t('파일 목록') }}">
+      <div class="list-head" id="listHead" hidden>
+        <button data-sort="name">{{ t('이름') }}</button>
+        <button data-sort="date">{{ t('수정한 날짜') }}</button>
+        <button data-sort="type">{{ t('종류') }}</button>
+        <button data-sort="size">{{ t('크기') }}</button>
+        <span></span>
+      </div>
+      <div class="items" id="items"></div>
+      <div class="sentinel" id="sentinel"></div>
+      <div class="dropzone" id="dropzone" hidden><div>{{ icon('upload') }}<p>{{ t('여기에 놓아서 업로드') }}</p></div></div>
+    </section>
+    <aside class="preview" id="preview" hidden aria-label="{{ t('미리보기') }}"></aside>
+  </div>
+
+  <footer class="status" id="status"><span id="statusLeft"></span><span id="statusRight"></span></footer>
+
+  <nav class="tabbar only-mobile" aria-label="{{ t('빠른 작업') }}">
+    <button data-act="sidebar-toggle">{{ icon('folder') }}<span>{{ t('폴더') }}</span></button>
+    <button data-act="focus-search">{{ icon('search') }}<span>{{ t('검색') }}</span></button>
+    <button class="fab" data-act="new-menu" aria-label="{{ t('새로 만들기') }}">{{ icon('plus') }}</button>
+    <button data-act="upload">{{ icon('upload') }}<span>{{ t('업로드') }}</span></button>
+    <button data-act="settings">{{ icon('settings') }}<span>{{ t('설정') }}</span></button>
+  </nav>
+</main>
+
+<input type="file" id="fileInput" multiple hidden>
+<div class="uploads" id="uploads" hidden></div>
+<div id="layer"></div>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+<script src="{{ asset('js/core.js') }}" defer></script>
+<script src="{{ asset('js/viewer.js') }}" defer></script>
+<script src="{{ asset('js/settings.js') }}" defer></script>
+<script src="{{ asset('js/explorer.js') }}" defer></script>
+</body>
+</html>

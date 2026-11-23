@@ -5,6 +5,7 @@ import contextvars
 import functools
 import threading
 from concurrent.futures import ThreadPoolExecutor
+
 from fastapi import HTTPException
 
 METADATA_POOL = ThreadPoolExecutor(

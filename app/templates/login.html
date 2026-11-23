@@ -1,46 +1,50 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="{{ lang }}">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Linuxplorer — 로그인</title>
-<meta name="theme-color" content="#0b1020">
-<link rel="icon" href="/static/favicon.svg?v=folder" type="image/svg+xml">
-<link rel="icon" href="/static/icons/favicon-32.png?v=folder" type="image/png" sizes="32x32">
-<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png?v=folder" sizes="180x180">
-<link rel="manifest" href="/static/manifest.webmanifest">
-<script src="/static/js/theme-boot.js"></script>
-<link href="/static/css/login.css" rel="stylesheet">
+{% include '_head.html' %}
+<title>{{ t('로그인') }} · Linuxplorer</title>
 </head>
-<body class="login-page">
-<div class="theme-toggle-corner">
-    <button type="button" id="modeToggleBtn" aria-label="라이트 / 다크 모드 전환">◐ 화면 모드</button>
+<body class="auth">
+<div class="auth-top">
+  <button class="btn ghost" data-act="lang" id="langBtn">{{ icon('globe') }}<span>{{ 'English' if lang == 'ko' else '한국어' }}</span></button>
+  <button class="ibtn" data-act="theme-mode" aria-label="{{ t('라이트 / 다크 모드') }}">{{ icon('moon') }}</button>
 </div>
-<div class="card">
-    <img class="logo brand-mark" src="/static/icons/icon.svg" alt="Linuxplorer 폴더 아이콘" width="56" height="56"><div class="login-eyebrow">YOUR FILES, IN FOCUS</div>
-    <div class="title">Linuxplorer</div>
-    {% if error %}
-    <div class="error">{{ error }}</div>
-    {% endif %}
-    <div class="subtitle">나의 파일을 위한, 깔끔한 작업 공간</div>
-    <form method="post" action="/login"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <label for="username">아이디</label>
-        <input type="text" name="username" id="username" required placeholder="아이디를 입력하세요" autofocus autocomplete="username">
-        <label for="password">비밀번호</label>
-        <input type="password" name="password" id="password" required placeholder="비밀번호를 입력하세요" autocomplete="current-password">
-        <button type="submit">작업 공간 열기 <span aria-hidden="true">→</span></button>
-    </form><p class="login-note">Linuxplorer · 파일 탐색과 관리를 한곳에서</p>
-</div>
-<script>
-document.getElementById('modeToggleBtn').addEventListener('click', function () {
-    var current = document.documentElement.dataset.theme;
-    var mode = current.endsWith('-dark') ? 'light' : 'dark';
-    var theme = current.slice(0, current.lastIndexOf('-'));
-    try { localStorage.setItem('exp_mode', mode); } catch (_) {}
-    document.documentElement.dataset.theme = theme + '-' + mode;
-    document.documentElement.style.colorScheme = mode;
-    document.querySelector('meta[name="theme-color"]').content = mode === 'dark' ? '#0b1020' : '#f0f3fa';
-});
-</script>
+<main class="auth-card">
+  <img class="auth-logo" src="{{ asset('icons/icon.svg') }}" alt="" width="60" height="60">
+  <h1>Linuxplorer</h1>
+  <p class="auth-sub" id="authSub">{{ t('내 서버의 파일을, 어디서나') }}</p>
+
+  <form id="loginForm" class="auth-form" autocomplete="on" novalidate>
+    <label for="username">{{ t('아이디') }}</label>
+    <input class="input" id="username" name="username" type="text" required maxlength="128" autocomplete="username webauthn" autocapitalize="off" spellcheck="false" autofocus>
+    <label for="password">{{ t('비밀번호') }}</label>
+    <input class="input" id="password" name="password" type="password" required maxlength="256" autocomplete="current-password" enterkeyhint="go">
+    <p class="form-error" id="loginError" role="alert" hidden></p>
+    <button class="btn primary block" type="submit">{{ t('로그인') }}</button>
+  </form>
+
+  <form id="totpForm" class="auth-form" hidden novalidate>
+    <div class="auth-step">{{ icon('shield') }}<span>{{ t('2단계 인증') }}</span></div>
+    <label for="otp" id="otpLabel">{{ t('인증 앱의 6자리 코드') }}</label>
+    <input class="input code" id="otp" name="otp" type="text" inputmode="numeric" maxlength="16" autocomplete="one-time-code" enterkeyhint="go" placeholder="000000">
+    <p class="form-error" id="totpError" role="alert" hidden></p>
+    <button class="btn primary block" type="submit">{{ t('확인') }}</button>
+    <div class="auth-links">
+      <button type="button" class="linkbtn" data-act="use-recovery" id="recoveryToggle">{{ t('복구 코드 사용') }}</button>
+      <button type="button" class="linkbtn" data-act="login-restart">{{ t('처음으로') }}</button>
+    </div>
+  </form>
+
+  <div id="passkeyBox" {% if not passkey %}hidden{% endif %}>
+    <div class="divider"><span>{{ t('또는') }}</span></div>
+    <button class="btn block" type="button" data-act="passkey-login" id="passkeyBtn">{{ icon('fingerprint') }}<span>{{ t('패스키로 로그인') }}</span></button>
+    <p class="auth-hint">{{ t('이 기기의 지문 · 얼굴 · PIN을 쓰거나, 휴대폰으로 QR 코드를 스캔합니다.') }}</p>
+    <p class="form-error" id="passkeyError" role="alert" hidden></p>
+  </div>
+</main>
+<p class="auth-foot">Linuxplorer {{ version }}</p>
+<div id="layer"></div><div class="toasts" id="toasts"></div>
+<script src="{{ asset('js/core.js') }}" defer></script>
+<script src="{{ asset('js/auth.js') }}" defer></script>
 </body>
 </html>

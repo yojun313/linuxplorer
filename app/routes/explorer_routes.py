@@ -1,5 +1,4 @@
 import json
-import aiofiles
 import mimetypes
 import os
 import re
@@ -9,29 +8,40 @@ import threading
 import time
 import uuid
 
-from fastapi import APIRouter, Request, HTTPException, Depends
+import aiofiles
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
+from fastapi import File as FastAPIFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from fastapi.templating import Jinja2Templates
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel
 from starlette.background import BackgroundTask
 from starlette.responses import RedirectResponse
+
+from app import config
+from app.i18n import _
+from app.pages import render
+from app.paths import VERSION
+from app.security import FILE_CSP, PDF_CSP
+from app.services import auth_service as auth
+from app.services import prefs_service as prefs
+from app.services import thumb_service
 from app.services.file_service import FileService
-from app.services.job_service import run_file_job
 from app.services.io_service import (
-    file_io,
-    search_io,
-    pooled,
-    SEARCH_POOL,
     STREAM_POOL,
     UPLOAD_POOL,
-    search_slots,
+    file_io,
+    search_io,
     stream_slots,
     upload_slots,
 )
-from app.services.settings_service import get_root, safe_path, visible_path
-from app.routes.auth_routes import get_current_user
-from fastapi import UploadFile, File as FastAPIFile
-from pydantic import BaseModel
+from app.services.job_service import run_file_job
+from app.services.settings_service import (
+    TRASH_DIRNAME,
+    get_root,
+    require_writable,
+    safe_path,
+    visible_path,
+)
 
 
 class RenameBody(BaseModel):
@@ -56,6 +66,7 @@ class MkdirBody(BaseModel):
 
 class DeleteBody(BaseModel):
     path: str
+    permanent: bool = False
 
 
 class CompressBody(BaseModel):
@@ -73,10 +84,6 @@ class TrashRestoreBody(BaseModel):
 
 
 router = APIRouter()
-templates = Jinja2Templates(directory="app/templates")
-
-# ── 휴지통 ──
-TRASH_DIRNAME = ".trash"
 
 
 def _trash_root():
@@ -97,7 +104,7 @@ def _trash_meta_path() -> str:
 
 def _load_trash_meta() -> dict:
     try:
-        with open(_trash_meta_path(), "r", encoding="utf-8") as f:
+        with open(_trash_meta_path(), encoding="utf-8") as f:
             return json.load(f)
     except FileNotFoundError, json.JSONDecodeError:
         return {}
@@ -108,13 +115,13 @@ def _save_trash_meta(meta: dict) -> None:
         json.dump(meta, f, ensure_ascii=False, indent=2)
 
 
-def _next_available_name(path: str, label: str = "사본") -> str:
-    """path가 이미 존재하면 '이름 (label)', '이름 (label 2)'... 형태로 빈 이름을 찾는다"""
+def _next_available_name(path: str, label: str | None = None) -> str:
+    """'name (copy)', 'name (copy 2)'… : the first name that is not taken yet."""
     if not os.path.exists(path):
         return path
+    label = label or _("사본")
     parent = os.path.dirname(path)
-    base = os.path.basename(path)
-    stem, ext = os.path.splitext(base)
+    stem, ext = os.path.splitext(os.path.basename(path))
     n = 1
     while True:
         candidate_name = f"{stem} ({label})" if n == 1 else f"{stem} ({label} {n})"
@@ -311,14 +318,7 @@ def guess_media_type(path: str) -> str:
     return "application/octet-stream"
 
 
-# ── 인증 의존성 ──
-def require_auth(request: Request):
-    user = get_current_user(request)
-    if not user:
-        if request.url.path.endswith(("/view", "/search")):
-            raise HTTPException(status_code=302, headers={"Location": "/login"})
-        raise HTTPException(status_code=401, detail="로그인이 필요합니다.")
-    return user
+require_auth = auth.require_user
 
 
 # ── 유틸 ──
@@ -397,22 +397,16 @@ def _safe_path(path: str) -> str:
 
 
 def _raise_fs_error(e: Exception):
-    """파일시스템 에러를 그대로 500으로 흘려보내지 않고 적절한 상태코드로 변환"""
+    """Turn a filesystem error into a proper status code. The message never carries a server path."""
     if isinstance(e, PermissionError):
-        raise HTTPException(
-            status_code=403, detail=f"권한이 없습니다: {e.filename or ''}"
-        ) from e
+        raise HTTPException(403, _("이 작업을 할 권한이 없습니다.")) from e
     if isinstance(e, FileNotFoundError):
-        raise HTTPException(
-            status_code=404, detail=f"찾을 수 없습니다: {e.filename or ''}"
-        ) from e
+        raise HTTPException(404, _("찾을 수 없습니다.")) from e
     if isinstance(e, FileExistsError):
-        raise HTTPException(
-            status_code=409, detail=f"이미 존재합니다: {e.filename or ''}"
-        ) from e
+        raise HTTPException(409, _("같은 이름이 이미 있습니다.")) from e
     if isinstance(e, OSError):
-        raise HTTPException(status_code=500, detail="파일 작업에 실패했습니다.") from e
-    raise
+        raise HTTPException(500, _("파일 작업에 실패했습니다.")) from e
+    raise e
 
 
 RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)")
@@ -495,6 +489,193 @@ def _range_response(request: Request, path: str, file_size: int, media_type: str
 # ── ROUTES ──
 
 
+def _scan(path: str, show_hidden: bool, directories_only: bool = False):
+    """One bounded pass over a folder: at most 50,000 entries or 2 seconds."""
+    items, truncated = [], False
+    trash = _trash_root()
+    deadline = time.monotonic() + 2
+    with os.scandir(path) as entries:
+        for index, entry in enumerate(entries):
+            if index >= 50000 or time.monotonic() > deadline:
+                truncated = True
+                break
+            if not show_hidden and entry.name.startswith("."):
+                continue
+            if entry.path == trash or not visible_path(entry.path):
+                continue
+            try:
+                if directories_only and not entry.is_dir():
+                    continue
+                items.append(build_file_info(entry))
+            except OSError:
+                continue
+    return items, truncated
+
+
+SORT_KEYS = {
+    "name": lambda x: (not x["is_dir"], _natural(x["name"])),
+    "date": lambda x: (not x["is_dir"], x["mtime"]),
+    "size": lambda x: (not x["is_dir"], x["size_raw"]),
+    "type": lambda x: (not x["is_dir"], x["ext"], _natural(x["name"])),
+}
+_NUM = re.compile(r"(\d+)")
+
+
+def _natural(name: str):
+    """image2 before image10."""
+    return [
+        (0, int(part), "") if part.isdigit() else (1, 0, part)
+        for part in _NUM.split(name.lower())
+        if part
+    ]
+
+
+def _sorted(items: list, sort: str, order: str) -> list:
+    key = SORT_KEYS.get(sort, SORT_KEYS["name"])
+    if order == "desc":
+        # folders stay on top in both directions
+        dirs = sorted((i for i in items if i["is_dir"]), key=key, reverse=True)
+        files = sorted((i for i in items if not i["is_dir"]), key=key, reverse=True)
+        return dirs + files
+    return sorted(items, key=key)
+
+
+def _breadcrumbs(path: str) -> list[dict]:
+    root = get_root()
+    crumbs = [{"name": "", "path": root}]
+    rel = os.path.relpath(path, root)
+    if rel != ".":
+        current = root
+        for part in rel.split(os.sep):
+            current = os.path.join(current, part)
+            crumbs.append({"name": part, "path": current})
+    return crumbs
+
+
+def _page(items: list, page: int, page_size: int) -> dict:
+    page_size = max(1, min(page_size, 2000))
+    total = len(items)
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    page = max(1, min(page, total_pages))
+    return {
+        "items": items[(page - 1) * page_size : page * page_size],
+        "total": total,
+        "page": page,
+        "total_pages": total_pages,
+    }
+
+
+@router.get("/view")
+async def view(request: Request):
+    """The app shell. Folder contents are loaded by the page through the JSON API."""
+    if not auth.is_setup():
+        return RedirectResponse(url="/setup", status_code=303)
+    user = auth.current_user(request)
+    if not user:
+        return RedirectResponse(url="/login", status_code=303)
+    return render(
+        request,
+        "app.html",
+        {
+            "boot": {
+                "root": get_root(),
+                "username": user,
+                "version": VERSION,
+                "readOnly": config.get("read_only"),
+                "sharing": config.get("sharing_enabled"),
+                "trash": config.get("trash_enabled"),
+                "thumbnails": config.get("thumbnails_enabled"),
+                "uploadMaxMb": config.get("upload_max_mb"),
+                "editMaxMb": config.get("text_edit_max_mb"),
+                "shareDefaultHours": config.get("share_default_hours"),
+                "shareMaxHours": config.get("share_max_hours"),
+                "shareRequirePassword": config.get("share_require_password"),
+                "prefs": prefs.load(),
+            }
+        },
+    )
+
+
+@router.get("/api/list")
+@file_io
+def api_list(
+    path: str = "",
+    page: int = 1,
+    page_size: int = 500,
+    sort: str = "name",
+    order: str = "asc",
+    show_hidden: bool = False,
+    directories_only: bool = False,
+    user=Depends(require_auth),
+):
+    path = _safe_path(path) if path else get_root()
+    if not os.path.isdir(path):
+        raise HTTPException(404, _("폴더를 찾을 수 없습니다."))
+    try:
+        items, truncated = _scan(path, show_hidden, directories_only)
+    except PermissionError as error:
+        raise HTTPException(403, _("이 폴더를 열 권한이 없습니다.")) from error
+    root = get_root()
+    return {
+        **_page(_sorted(items, sort, order), page, page_size),
+        "truncated": truncated,
+        "path": path,
+        "parent": None if path == root else os.path.dirname(path),
+        "breadcrumbs": _breadcrumbs(path),
+    }
+
+
+@router.get("/api/search")
+@search_io
+def api_search(
+    q: str = "",
+    path: str = "",
+    page: int = 1,
+    page_size: int = 500,
+    sort: str = "relevance",
+    order: str = "asc",
+    user=Depends(require_auth),
+):
+    search_root = _safe_path(path) if path else get_root()
+    if not os.path.isdir(search_root):
+        search_root = get_root()
+    q = q.strip()[:200]
+    results, truncated = (
+        FileService.search_recursive(search_root, q, time_budget=2.0)
+        if q
+        else ([], False)
+    )
+    items = []
+    for item in results:
+        ext = "" if item["is_dir"] else os.path.splitext(item["name"])[1].lower()
+        items.append(
+            {
+                **item,
+                "type": "directory"
+                if item["is_dir"]
+                else classify_file(ext, item["name"]),
+                "ext": ext,
+            }
+        )
+    if sort == "relevance":
+        items.sort(key=lambda x: -x.get("score", 0))
+    else:
+        items = _sorted(items, sort, order)
+    return {
+        **_page(items, page, page_size),
+        "truncated": truncated,
+        "path": search_root,
+        "query": q,
+    }
+
+
+@router.get("/api/stats")
+@file_io
+def api_stats(user=Depends(require_auth)):
+    usage = shutil.disk_usage(get_root())
+    return {"total": usage.total, "used": usage.used, "free": usage.free}
+
+
 @router.get("/api/dir_size")
 async def api_dir_size(path: str, user=Depends(require_auth)):
     path = await run_in_threadpool(_safe_path, path)
@@ -506,290 +687,186 @@ async def api_dir_size(path: str, user=Depends(require_auth)):
     }
 
 
-@router.get("/search")
-@search_io
-def search(
-    request: Request,
-    q: str = "",
-    path: str = None,
-    page: int = 1,
-    page_size: int = 200,
-    sort: str = "relevance",
-    order: str = "asc",
-    user=Depends(require_auth),
-):
-    search_root = _safe_path(path) if path else os.path.abspath(get_root())
-    if not os.path.isdir(search_root):
-        search_root = os.path.abspath(get_root())
-    if q:
-        # 디스크 전체를 훑는 무거운 작업이라 이벤트 루프를 막지 않도록 별도 스레드에서 실행
-        all_results, truncated = FileService.search_recursive(
-            search_root, q, time_budget=2.0
-        )
-    else:
-        all_results, truncated = [], False
-    items = []
-    for item in all_results:
-        if not visible_path(item["path"]):
-            continue
-        if item.get("is_dir"):
-            items.append(
-                {
-                    **item,
-                    "type": "directory",
-                    "size": "",
-                    "ext": "",
-                }
-            )
-        else:
-            ext = os.path.splitext(item.get("name", ""))[1].lower()
-            items.append(
-                {
-                    **item,
-                    "type": classify_file(ext, item.get("name", "")),
-                    "ext": ext,
-                    "size": item.get("size", ""),
-                }
-            )
-
-    page_size = max(1, min(page_size, 2000))
-    reverse = order == "desc"
-    key_map = {
-        # 관련도순은 파일/폴더 구분 없이 검색어와 얼마나 잘 맞는지만으로 정렬
-        "relevance": lambda x: -x.get("score", 0),
-        "name": lambda x: (not x["is_dir"], x["name"].lower()),
-        "date": lambda x: (not x["is_dir"], x["mtime"]),
-        "size": lambda x: (not x["is_dir"], x["size_raw"]),
-        "type": lambda x: (not x["is_dir"], x["type"]),
-    }
-    items.sort(key=key_map.get(sort, key_map["relevance"]), reverse=reverse)
-
-    total = len(items)
-    total_pages = max(1, (total + page_size - 1) // page_size)
-    page = max(1, min(page, total_pages))
-    paged_items = items[(page - 1) * page_size : page * page_size]
-
-    folder_name = f'검색: "{q}"'
-    if truncated:
-        folder_name += " (일부 결과만 표시됨)"
-
-    return templates.TemplateResponse(
-        name="explorer.html",
-        request=request,
-        context={
-            "request": request,
-            "items": paged_items,
-            "query": q,
-            "mode": "search",
-            "current_path": get_root(),
-            "search_root": search_root,
-            "folder_name": folder_name,
-            "parent_path": None,
-            "root_path": get_root(),
-            "breadcrumbs": [],
-            "total": total,
-            "page": page,
-            "page_size": page_size,
-            "total_pages": total_pages,
-            "sort": sort,
-            "order": order,
-            "username": user,
-            "csrf_token": request.state.csrf_token,
-        },
-    )
+@router.get("/api/checksum")
+async def api_checksum(path: str, user=Depends(require_auth)):
+    path = await run_in_threadpool(_safe_path, path)
+    if not await run_in_threadpool(os.path.isfile, path):
+        raise HTTPException(404, _("파일을 찾을 수 없습니다."))
+    return await run_file_job("checksum", path=path)
 
 
-@router.get("/view")
-@file_io
-def view(
-    request: Request,
-    path: str = None,
-    page: int = 1,
-    page_size: int = 200,
-    sort: str = "name",
-    order: str = "asc",
-    show_hidden: int = 0,
-    user=Depends(require_auth),
-):
-    current_path = _safe_path(path) if path else os.path.abspath(get_root())
-    if not os.path.exists(current_path):
-        raise HTTPException(status_code=404, detail="Path not found")
-
-    if os.path.isfile(current_path):
-        parent = os.path.dirname(current_path)
-        return RedirectResponse(
-            url=f"/explorer/view?path={parent}&selected={os.path.basename(current_path)}",
-            status_code=302,
-        )
-
-    items = []
-    scan_truncated = False
-    try:
-        deadline = time.monotonic() + 2
-        for index, entry in enumerate(os.scandir(current_path)):
-            if index >= 50000 or time.monotonic() > deadline:
-                scan_truncated = True
-                break
-            if not visible_path(entry.path):
-                continue
-            try:
-                if entry.path == _trash_root():
-                    continue
-                if not show_hidden and entry.name.startswith("."):
-                    continue
-                items.append(build_file_info(entry))
-            except PermissionError, OSError:
-                continue
-    except PermissionError:
-        raise HTTPException(status_code=403, detail="Permission denied")
-
-    page_size = max(1, min(page_size, 2000))
-    reverse = order == "desc"
-    key_map = {
-        "name": lambda x: (not x["is_dir"], x["name"].lower()),
-        "date": lambda x: (not x["is_dir"], x["mtime"]),
-        "size": lambda x: (not x["is_dir"], x["size_raw"]),
-        "type": lambda x: (not x["is_dir"], x["type"]),
-    }
-    items.sort(key=key_map.get(sort, key_map["name"]), reverse=reverse)
-
-    total = len(items)
-    total_pages = max(1, (total + page_size - 1) // page_size)
-    page = max(1, min(page, total_pages))
-    paged_items = items[(page - 1) * page_size : page * page_size]
-
-    parent_path = os.path.dirname(current_path)
-    if current_path == os.path.realpath(get_root()):
-        parent_path = None
-
-    breadcrumbs = []
-    rel = os.path.relpath(current_path, get_root())
-    if rel != ".":
-        parts = rel.split(os.sep)
-        accumulated = get_root()
-        breadcrumbs.append({"name": "Root", "path": get_root()})
-        for part in parts:
-            accumulated = os.path.join(accumulated, part)
-            breadcrumbs.append({"name": part, "path": accumulated})
-    else:
-        breadcrumbs.append({"name": "Root", "path": get_root()})
-
-    return templates.TemplateResponse(
-        name="explorer.html",
-        request=request,
-        context={
-            "request": request,
-            "items": paged_items,
-            "query": "",
-            "mode": "view",
-            "current_path": current_path,
-            "folder_name": os.path.basename(current_path) if rel != "." else "Root",
-            "parent_path": parent_path,
-            "root_path": get_root(),
-            "scan_truncated": scan_truncated,
-            "breadcrumbs": breadcrumbs,
-            "total": total,
-            "page": page,
-            "page_size": page_size,
-            "total_pages": total_pages,
-            "sort": sort,
-            "order": order,
-            "username": user,
-            "csrf_token": request.state.csrf_token,
-        },
-    )
+# Types a browser may display in place. Anything else is sent as plain text or as a download, so an
+# uploaded script or stylesheet can never be loaded as one from this origin.
+INLINE_TYPES = {
+    "application/pdf",
+    "text/html",
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/bmp",
+    "image/x-icon",
+    "image/vnd.microsoft.icon",
+    "image/tiff",
+    "image/svg+xml",
+    "image/avif",
+}
 
 
-@router.get("/download_file")
-@file_io
-def download_file(path: str, user=Depends(require_auth)):
-    path = _safe_path(path)
-    if not os.path.exists(path) or not os.path.isfile(path):
-        raise HTTPException(status_code=404, detail="File not found")
-    return FileResponse(
-        path=path,
-        filename=os.path.basename(path),
-        media_type=guess_media_type(path),
-    )
-
-
-@router.get("/serve_file")
-@file_io
-def serve_file(request: Request, path: str, user=Depends(require_auth)):
-    """미리보기/재생용 엔드포인트. 로컬 HDD의 랜덤 seek 비용을 줄이기 위해
-    동시 읽기 제한 + fadvise + 큰 청크 순차읽기를 쓰는 커스텀 스트리밍을 사용."""
-    path = _safe_path(path)
-    if not os.path.exists(path) or not os.path.isfile(path):
-        raise HTTPException(status_code=404, detail="File not found")
+def inline_media_type(path: str) -> str:
     media_type = guess_media_type(path)
+    if media_type in INLINE_TYPES or media_type.startswith(("video/", "audio/")):
+        return media_type
+    if (
+        media_type.startswith("text/")
+        or classify_file(os.path.splitext(path)[1], os.path.basename(path)) == "text"
+    ):
+        return "text/plain; charset=utf-8"
+    return "application/octet-stream"
+
+
+def file_headers(media_type: str) -> dict:
+    return {
+        "Content-Security-Policy": PDF_CSP
+        if media_type == "application/pdf"
+        else FILE_CSP,
+        "X-Frame-Options": "SAMEORIGIN",
+    }
+
+
+def serve_inline(request: Request, path: str):
+    """Preview / playback with Range support, bounded concurrency and never-executable headers."""
+    if not os.path.isfile(path):
+        raise HTTPException(404, _("파일을 찾을 수 없습니다."))
+    media_type = inline_media_type(path)
     file_size = os.path.getsize(path)
     if (
         media_type.startswith("image/")
-        and file_size > 16 * 1024**2
+        and file_size > 64 * 1024**2
         or media_type == "application/pdf"
-        and file_size > 32 * 1024**2
+        and file_size > 128 * 1024**2
     ):
-        raise HTTPException(413, "큰 이미지와 PDF는 다운로드해서 열어주세요.")
+        raise HTTPException(413, _("큰 이미지와 PDF는 다운로드해서 열어주세요."))
     if not stream_slots.acquire(blocking=False):
         raise HTTPException(
-            503, "동시 미디어 읽기 제한입니다. 잠시 후 다시 시도하세요."
+            503,
+            _("동시 미디어 읽기 제한입니다. 잠시 후 다시 시도하세요."),
+            headers={"Retry-After": "1"},
         )
     try:
         response = _range_response(request, path, file_size, media_type)
+        response.headers.update(file_headers(media_type))
         return response
     except BaseException:
         stream_slots.release()
         raise
 
 
-@router.get("/api/list")
+def download_response(path: str):
+    if not os.path.isfile(path):
+        raise HTTPException(404, _("파일을 찾을 수 없습니다."))
+    return FileResponse(
+        path=path,
+        filename=os.path.basename(path),
+        media_type="application/octet-stream",
+        headers={"Content-Security-Policy": FILE_CSP},
+    )
+
+
+@router.get("/download_file")
 @file_io
-def api_list(
-    path: str,
-    page: int = 1,
-    page_size: int = 200,
-    directories_only: bool = False,
-    user=Depends(require_auth),
-):
-    page_size = max(1, min(page_size, 2000))
+def download_file(path: str, user=Depends(require_auth)):
+    return download_response(_safe_path(path))
+
+
+@router.get("/serve_file")
+@file_io
+def serve_file(request: Request, path: str, user=Depends(require_auth)):
+    return serve_inline(request, _safe_path(path))
+
+
+@router.get("/api/thumb")
+async def api_thumb(path: str, size: int = 256, user=Depends(require_auth)):
+    if not config.get("thumbnails_enabled"):
+        raise HTTPException(404)
+    path = await run_in_threadpool(_safe_path, path)
+    if not thumb_service.supported(path) or not await run_in_threadpool(
+        os.path.isfile, path
+    ):
+        raise HTTPException(404)
+    target = await thumb_service.thumbnail(path, size)
+    if not target:
+        raise HTTPException(404)
+    return FileResponse(
+        target,
+        media_type="image/webp",
+        headers={"Cache-Control": "private, max-age=604800"},
+    )
+
+
+class TextBody(BaseModel):
+    path: str
+    content: str
+    mtime_ns: str | None = None  # a string: nanoseconds do not fit a JavaScript number
+
+
+@router.get("/api/text")
+@file_io
+def api_text_read(path: str, user=Depends(require_auth)):
+    """The whole file for the editor (up to the edit size limit, UTF-8 only)."""
     path = _safe_path(path)
-    if not os.path.exists(path):
-        return {"items": [], "total": 0, "page": 1, "total_pages": 1}
-
-    items = []
-    scan_truncated = False
+    if not os.path.isfile(path):
+        raise HTTPException(404, _("파일을 찾을 수 없습니다."))
+    info = os.stat(path)
+    limit = config.get("text_edit_max_mb") * 1024 * 1024
+    if info.st_size > limit:
+        raise HTTPException(
+            413,
+            _("편집하기에는 너무 큰 파일입니다 (최대 {mb}MB).", mb=limit // 1024**2),
+        )
     try:
-        deadline = time.monotonic() + 2
-        for index, entry in enumerate(os.scandir(path)):
-            if index >= 50000 or time.monotonic() > deadline:
-                scan_truncated = True
-                break
-            if not visible_path(entry.path):
-                continue
-            if directories_only and not entry.is_dir(follow_symlinks=False):
-                continue
-            try:
-                if entry.path == _trash_root():
-                    continue
-                items.append(build_file_info(entry))
-            except PermissionError, OSError:
-                continue
-    except PermissionError:
-        return {"items": [], "total": 0, "page": 1, "total_pages": 1}
-
-    items.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
-
-    total = len(items)
-    total_pages = max(1, (total + page_size - 1) // page_size)
-    page = max(1, min(page, total_pages))
-
+        with open(path, "rb") as stream:
+            content = stream.read(limit + 1).decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise HTTPException(415, _("UTF-8 텍스트 파일이 아닙니다.")) from error
     return {
-        "items": items[(page - 1) * page_size : page * page_size],
-        "total": total,
-        "page": page,
-        "total_pages": total_pages,
-        "truncated": scan_truncated,
+        "path": path,
+        "content": content,
+        "mtime_ns": str(info.st_mtime_ns),
+        "writable": os.access(path, os.W_OK) and not config.get("read_only"),
     }
+
+
+@router.put("/api/text", dependencies=[Depends(require_writable)])
+@file_io
+def api_text_write(body: TextBody, user=Depends(require_auth)):
+    path = _safe_path(body.path)
+    if not os.path.isfile(path):
+        raise HTTPException(404, _("파일을 찾을 수 없습니다."))
+    data = body.content.encode("utf-8")
+    if len(data) > config.get("text_edit_max_mb") * 1024 * 1024:
+        raise HTTPException(413, _("저장하기에는 너무 큰 내용입니다."))
+    info = os.stat(path)
+    if body.mtime_ns and str(info.st_mtime_ns) != body.mtime_ns:
+        raise HTTPException(
+            409, _("다른 곳에서 파일이 변경되었습니다. 다시 열어서 확인하세요.")
+        )
+    # write next to the file and swap it in, so a failed save never leaves half a file
+    tmp = os.path.join(
+        os.path.dirname(path), f".{os.path.basename(path)}.{uuid.uuid4().hex[:8]}.tmp"
+    )
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, info.st_mode & 0o777)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+        os.replace(tmp, path)
+    except OSError as e:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        _raise_fs_error(e)
+    return {"ok": True, "mtime_ns": str(os.stat(path).st_mtime_ns), "size": len(data)}
 
 
 @router.get("/api/file_info")
@@ -797,7 +874,7 @@ def api_list(
 def api_file_info(path: str, user=Depends(require_auth)):
     path = _safe_path(path)
     if not os.path.exists(path):
-        raise HTTPException(status_code=404, detail="Not found")
+        raise HTTPException(status_code=404, detail=_("찾을 수 없습니다."))
     info = build_file_info(path, is_scandir=False)
     previewable_as_text = info["type"] == "text" or (
         info["type"] == "other" and 0 < info["size_raw"] and _looks_like_text(path)
@@ -805,14 +882,15 @@ def api_file_info(path: str, user=Depends(require_auth)):
     if previewable_as_text:
         try:
             with open(path, "rb") as f:
-                info["content"] = f.read(128 * 1024).decode("utf-8", errors="replace")
-                info["content_truncated"] = info["size_raw"] > 128 * 1024
-        except Exception:
+                limit = config.get("text_preview_kb") * 1024
+                info["content"] = f.read(limit).decode("utf-8", errors="replace")
+                info["content_truncated"] = info["size_raw"] > limit
+        except OSError:
             info["content"] = None
     return info
 
 
-def _reject_separator(name: str, label: str = "이름"):
+def _reject_separator(name: str, label: str = ""):
     if (
         not name
         or name in {".", ".."}
@@ -820,24 +898,33 @@ def _reject_separator(name: str, label: str = "이름"):
         or "\\" in name
         or os.sep in name
         or (os.altsep and os.altsep in name)
+        or len(name.encode()) > 255
     ):
-        raise HTTPException(
-            status_code=400, detail=f"{label}에 경로 구분자를 포함할 수 없습니다"
-        )
+        raise HTTPException(400, _("이름에 / 또는 \\ 를 쓸 수 없습니다."))
 
 
-@router.delete("/api/delete")
+@router.delete("/api/delete", dependencies=[Depends(require_writable)])
 @file_io
 def api_delete(body: DeleteBody, user=Depends(require_auth)):
     if _safe_path(body.path) == get_root():
         raise HTTPException(403, "루트 디렉토리는 변경하거나 삭제할 수 없습니다.")
     path = _safe_path(body.path)
     if not os.path.exists(path):
-        raise HTTPException(status_code=404, detail="Not found")
+        raise HTTPException(status_code=404, detail=_("찾을 수 없습니다."))
     if path == _trash_root() or os.path.dirname(path) == _trash_root():
         raise HTTPException(
-            status_code=400, detail="휴지통 항목은 휴지통 API로 삭제하세요"
+            status_code=400, detail=_("휴지통 안의 항목은 휴지통에서 다루세요.")
         )
+
+    if body.permanent or not config.get("trash_enabled"):
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+            else:
+                os.remove(path)
+        except OSError as e:
+            _raise_fs_error(e)
+        return {"ok": True, "permanent": True}
 
     name = os.path.basename(path)
     is_dir = os.path.isdir(path)
@@ -860,7 +947,7 @@ def api_delete(body: DeleteBody, user=Depends(require_auth)):
     return {"ok": True, "trash_id": trash_id}
 
 
-@router.post("/api/rename")
+@router.post("/api/rename", dependencies=[Depends(require_writable)])
 @file_io
 def api_rename(body: RenameBody, user=Depends(require_auth)):
     if _safe_path(body.path) == get_root():
@@ -869,9 +956,9 @@ def api_rename(body: RenameBody, user=Depends(require_auth)):
     src = _safe_path(body.path)
     dst = _safe_path(os.path.join(os.path.dirname(src), body.new_name))
     if not os.path.exists(src):
-        raise HTTPException(status_code=404, detail="Not found")
+        raise HTTPException(status_code=404, detail=_("찾을 수 없습니다."))
     if os.path.exists(dst):
-        raise HTTPException(status_code=409, detail="이미 존재하는 이름입니다")
+        raise HTTPException(status_code=409, detail=_("같은 이름이 이미 있습니다."))
     try:
         os.rename(src, dst)
     except OSError as e:
@@ -879,14 +966,14 @@ def api_rename(body: RenameBody, user=Depends(require_auth)):
     return {"ok": True, "new_path": dst}
 
 
-@router.post("/api/mkdir")
+@router.post("/api/mkdir", dependencies=[Depends(require_writable)])
 @file_io
 def api_mkdir(body: MkdirBody, user=Depends(require_auth)):
     _reject_separator(body.name, "폴더 이름")
     parent = _safe_path(body.parent)
     new_dir = _safe_path(os.path.join(parent, body.name))
     if os.path.exists(new_dir):
-        raise HTTPException(status_code=409, detail="이미 존재합니다")
+        raise HTTPException(status_code=409, detail=_("같은 이름이 이미 있습니다."))
     try:
         os.makedirs(new_dir)
     except OSError as e:
@@ -894,7 +981,7 @@ def api_mkdir(body: MkdirBody, user=Depends(require_auth)):
     return {"ok": True, "path": new_dir}
 
 
-@router.post("/api/newfile")
+@router.post("/api/newfile", dependencies=[Depends(require_writable)])
 @file_io
 def api_newfile(body: MkdirBody, user=Depends(require_auth)):
     _reject_separator(body.name, "파일 이름")
@@ -908,7 +995,7 @@ def api_newfile(body: MkdirBody, user=Depends(require_auth)):
     return {"ok": True, "path": new_path}
 
 
-@router.post("/api/duplicate")
+@router.post("/api/duplicate", dependencies=[Depends(require_writable)])
 async def api_duplicate(body: DuplicateBody, user=Depends(require_auth)):
     src = await run_in_threadpool(_safe_path, body.path)
     dest = await run_in_threadpool(lambda: _safe_path(_next_available_name(src)))
@@ -922,9 +1009,37 @@ def _safe_getsize(path: str) -> int:
         return 0
 
 
+def purge_trash() -> int:
+    """Permanently remove trash entries older than the retention period (0 = keep forever)."""
+    days = config.get("trash_retention_days")
+    if not days or config.get("read_only") or not os.path.isdir(_trash_root()):
+        return 0
+    cutoff = time.time() - days * 86400
+    removed = 0
+    with _trash_meta_lock:
+        meta = _load_trash_meta()
+        for tid in [k for k, v in meta.items() if v.get("deleted_at", cutoff) < cutoff]:
+            if not re.fullmatch(r"[0-9a-f]{32}", tid):
+                continue
+            entry_path = os.path.join(_trash_root(), tid)
+            try:
+                if os.path.isdir(entry_path) and not os.path.islink(entry_path):
+                    shutil.rmtree(entry_path)
+                elif os.path.lexists(entry_path):
+                    os.remove(entry_path)
+            except OSError:
+                continue
+            del meta[tid]
+            removed += 1
+        if removed:
+            _save_trash_meta(meta)
+    return removed
+
+
 @router.get("/api/trash/list")
 @file_io
 def api_trash_list(user=Depends(require_auth)):
+    purge_trash()
     with _trash_meta_lock:
         meta = _load_trash_meta()
     items = []
@@ -949,7 +1064,7 @@ def api_trash_list(user=Depends(require_auth)):
     return {"items": items, "total": len(items)}
 
 
-@router.post("/api/trash/restore")
+@router.post("/api/trash/restore", dependencies=[Depends(require_writable)])
 @file_io
 def api_trash_restore(body: TrashRestoreBody, user=Depends(require_auth)):
     with _trash_meta_lock:
@@ -958,13 +1073,13 @@ def api_trash_restore(body: TrashRestoreBody, user=Depends(require_auth)):
         meta = _load_trash_meta()
         info = meta.get(body.id)
         if not info:
-            raise HTTPException(status_code=404, detail="휴지통에서 찾을 수 없습니다")
+            raise HTTPException(status_code=404, detail=_("찾을 수 없습니다."))
 
         src = safe_path(os.path.join(_trash_dir(), body.id), allow_trash=True)
         if not os.path.exists(src):
             del meta[body.id]
             _save_trash_meta(meta)
-            raise HTTPException(status_code=404, detail="휴지통 파일이 유실되었습니다")
+            raise HTTPException(status_code=404, detail=_("찾을 수 없습니다."))
 
         dest = _safe_path(info["original_path"])
         try:
@@ -972,7 +1087,7 @@ def api_trash_restore(body: TrashRestoreBody, user=Depends(require_auth)):
         except OSError as e:
             _raise_fs_error(e)
         if os.path.exists(dest):
-            dest = _next_available_name(dest, label="복원됨")
+            dest = _next_available_name(dest, label=_("복원됨"))
 
         try:
             shutil.move(src, dest)
@@ -984,7 +1099,7 @@ def api_trash_restore(body: TrashRestoreBody, user=Depends(require_auth)):
     return {"ok": True, "restored_to": dest}
 
 
-@router.delete("/api/trash/empty")
+@router.delete("/api/trash/empty", dependencies=[Depends(require_writable)])
 @file_io
 def api_trash_empty(user=Depends(require_auth)):
     with _trash_meta_lock:
@@ -1006,14 +1121,14 @@ def api_trash_empty(user=Depends(require_auth)):
     return {"ok": True, "errors": errors}
 
 
-@router.delete("/api/trash/{trash_id}")
+@router.delete("/api/trash/{trash_id}", dependencies=[Depends(require_writable)])
 @file_io
 def api_trash_delete(trash_id: str, user=Depends(require_auth)):
     with _trash_meta_lock:
         meta = _load_trash_meta()
         info = meta.get(trash_id)
         if not info:
-            raise HTTPException(status_code=404, detail="찾을 수 없습니다")
+            raise HTTPException(status_code=404, detail=_("찾을 수 없습니다."))
         entry_path = safe_path(os.path.join(_trash_dir(), trash_id), allow_trash=True)
         try:
             if os.path.exists(entry_path):
@@ -1028,7 +1143,7 @@ def api_trash_delete(trash_id: str, user=Depends(require_auth)):
     return {"ok": True}
 
 
-@router.post("/api/move")
+@router.post("/api/move", dependencies=[Depends(require_writable)])
 async def api_move(body: MoveBody, user=Depends(require_auth)):
     src = await run_in_threadpool(_safe_path, body.src)
     if src == get_root():
@@ -1039,7 +1154,7 @@ async def api_move(body: MoveBody, user=Depends(require_auth)):
     return await run_file_job("move", src=src, dst=dst)
 
 
-@router.post("/api/copy")
+@router.post("/api/copy", dependencies=[Depends(require_writable)])
 async def api_copy(body: CopyBody, user=Depends(require_auth)):
     src = await run_in_threadpool(_safe_path, body.src)
     dst = await run_in_threadpool(
@@ -1048,7 +1163,7 @@ async def api_copy(body: CopyBody, user=Depends(require_auth)):
     return await run_file_job("copy", src=src, dst=dst)
 
 
-@router.post("/api/upload")
+@router.post("/api/upload", dependencies=[Depends(require_writable)])
 async def api_upload(
     path: str, files: list[UploadFile] = FastAPIFile(...), user=Depends(require_auth)
 ):
@@ -1063,10 +1178,11 @@ async def api_upload(
         if len(files) > 100:
             raise HTTPException(413, "한 번에 최대 100개 파일을 업로드할 수 있습니다.")
         saved, renamed = [], {}
+        max_bytes = config.get("upload_max_mb") * 1024 * 1024
         for file in files:
             _reject_separator(file.filename or "")
             dst = await run_in_threadpool(
-                lambda: _safe_path(os.path.join(dir_path, file.filename))
+                _safe_path, os.path.join(dir_path, file.filename or "")
             )
             if await run_in_threadpool(os.path.exists, dst):
                 dst = await run_in_threadpool(_next_available_name, dst)
@@ -1076,9 +1192,13 @@ async def api_upload(
                 async with aiofiles.open(dst, "xb", executor=UPLOAD_POOL) as output:
                     while chunk := await file.read(256 * 1024):
                         received += len(chunk)
-                        if received > 1024**3:
+                        if received > max_bytes:
                             raise HTTPException(
-                                413, "파일은 최대 1GB까지 업로드할 수 있습니다."
+                                413,
+                                _(
+                                    "파일은 최대 {mb}MB까지 업로드할 수 있습니다.",
+                                    mb=max_bytes // 1024**2,
+                                ),
                             )
                         await output.write(chunk)
             except BaseException:
@@ -1093,7 +1213,7 @@ async def api_upload(
         upload_slots.release()
 
 
-@router.post("/api/compress")
+@router.post("/api/compress", dependencies=[Depends(require_writable)])
 async def api_compress(body: CompressBody, user=Depends(require_auth)):
     _reject_separator(body.output_name)
     output = await run_in_threadpool(
@@ -1102,10 +1222,33 @@ async def api_compress(body: CompressBody, user=Depends(require_auth)):
     return await run_file_job("compress", paths=body.paths, output=output)
 
 
-@router.post("/api/extract")
+@router.post("/api/extract", dependencies=[Depends(require_writable)])
 async def api_extract(path: str, user=Depends(require_auth)):
     path = await run_in_threadpool(_safe_path, path)
     return await run_file_job("extract", path=path, output=os.path.splitext(path)[0])
+
+
+@router.get("/download_zip")
+async def download_zip(
+    paths: list[str] = Query(..., max_length=500), user=Depends(require_auth)
+):
+    """Several selected items as one zip."""
+    safe = [await run_in_threadpool(_safe_path, p) for p in paths]
+    temporary = await run_in_threadpool(
+        lambda: tempfile.mkdtemp(prefix="linuxplorer-archive-")
+    )
+    output = os.path.join(temporary, "download.zip")
+    try:
+        await run_file_job("compress", paths=safe, output=output, temporary=True)
+    except BaseException:
+        await run_in_threadpool(shutil.rmtree, temporary, True)
+        raise
+    return FileResponse(
+        output,
+        filename=time.strftime("linuxplorer-%Y%m%d-%H%M%S.zip"),
+        media_type="application/zip",
+        background=BackgroundTask(shutil.rmtree, temporary, True),
+    )
 
 
 @router.get("/download_dir")

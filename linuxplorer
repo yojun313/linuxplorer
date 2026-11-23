@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# Linuxplorer launcher.
+#
+#   ./linuxplorer start            run the server in this terminal
+#   ./linuxplorer up               start it in the background
+#   ./linuxplorer down             stop the background server
+#   ./linuxplorer restart          down, then up
+#   ./linuxplorer status           is it running? where?
+#   ./linuxplorer logs             follow the background server's output
+#   ./linuxplorer setup            create the account in the terminal (first run)
+#   ./linuxplorer setup-code       print the code the browser setup page asks for
+#   ./linuxplorer reset-password   set a new password (signs every device out)
+#   ./linuxplorer reset-2fa        turn two-factor off and remove passkeys (lost phone)
+#   ./linuxplorer update           pull the latest version and restart
+#   ./linuxplorer service install  start at boot with systemd (no sudo); "service remove" undoes it
+set -euo pipefail
+
+cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+DIR="$PWD"
+STATE="${LINUXPLORER_STATE_DIR:-$DIR/.state}"
+PIDFILE="$STATE/server.pid"
+LOGFILE="$STATE/server.log"
+UNIT="$HOME/.config/systemd/user/linuxplorer.service"
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'linuxplorer: %s\n' "$*" >&2; exit 1; }
+
+command -v uv >/dev/null 2>&1 || export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+command -v uv >/dev/null 2>&1 || die "uv is not installed. Run ./install.sh (or see https://docs.astral.sh/uv/)."
+
+py() { uv run --quiet python "$@"; }
+tool() { py tools/setup.py "$@"; }
+show() { tool --show 2>/dev/null || echo "127.0.0.1 8003 setup"; }
+port() { show | awk '{print $2}'; }
+address() { show | awk '{h=$1; if (h=="0.0.0.0" || h=="::") h="127.0.0.1"; print "http://" h ":" $2}'; }
+managed() { [ -f "$UNIT" ] && systemctl --user is-enabled linuxplorer >/dev/null 2>&1; }
+running() {
+  if managed; then systemctl --user is-active linuxplorer >/dev/null 2>&1; return; fi
+  [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null
+}
+hint() {
+  if [ "$(show | awk '{print $3}')" = "setup" ]; then
+    say "  No account yet. Open $(address)/setup and enter this setup code:"
+    say "      $(tool --setup-code)"
+  fi
+}
+wait_up() {
+  local p; p="$(port)"
+  for _ in $(seq 1 60); do
+    curl -fs -o /dev/null "http://127.0.0.1:$p/healthz" 2>/dev/null && return 0
+    sleep 0.25
+  done
+  return 1
+}
+
+up() {
+  if running; then say "Linuxplorer is already running: $(address)"; hint; return; fi
+  if managed; then systemctl --user start linuxplorer
+  else
+    mkdir -p "$STATE"; chmod 700 "$STATE"
+    ( umask 077; nohup uv run --quiet python run.py >>"$LOGFILE" 2>&1 & echo $! >"$PIDFILE" )
+  fi
+  if wait_up; then
+    say "Linuxplorer is running in the background: $(address)"
+    hint
+    say "  ./linuxplorer logs    watch the output"
+    say "  ./linuxplorer down    stop it"
+  else
+    say "Linuxplorer did not start. Last lines of the log:"; tail -n 20 "$LOGFILE" 2>/dev/null || true; exit 1
+  fi
+}
+down() {
+  if managed; then systemctl --user stop linuxplorer; say "Linuxplorer stopped."; return; fi
+  if running; then
+    local pid; pid="$(cat "$PIDFILE")"
+    kill "$pid" 2>/dev/null || true
+    for _ in $(seq 1 40); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
+    kill -9 "$pid" 2>/dev/null || true
+    rm -f "$PIDFILE"; say "Linuxplorer stopped."
+  else say "Linuxplorer is not running in the background."; fi
+}
+
+case "${1:-start}" in
+  start) say "Linuxplorer: $(address)"; hint; exec uv run --quiet python run.py ;;
+  up) up ;;
+  down) down ;;
+  restart) down; up ;;
+  status)
+    if running; then say "running · $(address)$(managed && echo ' · systemd service')"; hint
+    else say "not running (start it with ./linuxplorer up)"; fi ;;
+  logs)
+    if managed; then exec journalctl --user -u linuxplorer -f -n 100
+    else [ -f "$LOGFILE" ] || die "no log yet (start it with ./linuxplorer up)"; exec tail -n 100 -f "$LOGFILE"; fi ;;
+  setup) shift; tool "$@" ;;
+  setup-code) tool --setup-code ;;
+  reset-password) tool --reset-password ;;
+  reset-2fa) tool --reset-2fa ;;
+  update)
+    git pull --ff-only
+    uv sync
+    if running; then down; up; else say "Updated. Start it with ./linuxplorer up"; fi ;;
+  service)
+    command -v systemctl >/dev/null 2>&1 || die "systemd is not available here. Use ./linuxplorer up, or PM2: pm2 start ecosystem.config.cjs"
+    case "${2:-}" in
+      install)
+        was_running=0; if running && ! managed; then was_running=1; down; fi
+        mkdir -p "$(dirname "$UNIT")"
+        cat >"$UNIT" <<UNIT_EOF
+[Unit]
+Description=Linuxplorer web file explorer
+After=network.target
+
+[Service]
+WorkingDirectory=$DIR
+ExecStart=$(command -v uv) run --quiet python run.py
+Restart=on-failure
+RestartSec=2
+Environment=PYTHONUNBUFFERED=1
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target
+UNIT_EOF
+        systemctl --user daemon-reload
+        systemctl --user enable --now linuxplorer
+        say "Installed as a systemd user service: it starts when you log in."
+        say "To start it at boot, before anyone logs in, run once:  sudo loginctl enable-linger $USER"
+        wait_up && say "Running: $(address)"; hint ;;
+      remove)
+        systemctl --user disable --now linuxplorer 2>/dev/null || true
+        rm -f "$UNIT"; systemctl --user daemon-reload
+        say "Service removed." ;;
+      *) die "use: ./linuxplorer service install | remove" ;;
+    esac ;;
+  version) py -c "from app.paths import VERSION; print(VERSION)" ;;
+  -h|--help|help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) die "unknown command '$1' (try ./linuxplorer help)" ;;
+esac

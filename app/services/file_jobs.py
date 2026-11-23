@@ -5,14 +5,13 @@ import os
 import shutil
 import sys
 import tarfile
-import time
 import zipfile
-from pathlib import Path
+
 from fastapi import HTTPException
+
 from app.services.settings_service import root_context, safe_path, visible_path
 
 MAX_ENTRIES = 100000
-MAX_BYTES = 2 * 1024**3
 
 
 def walk_files(path):
@@ -32,6 +31,8 @@ def walk_files(path):
 def perform(job):
     root_context.set(job["root"])
     operation = job["operation"]
+    max_bytes = int(job.get("max_bytes") or 2 * 1024**3)
+    max_members = int(job.get("max_members") or 10000)
     if operation == "size":
         path = safe_path(job["path"])
         size = sum(os.stat(p).st_size for p in walk_files(path))
@@ -91,8 +92,8 @@ def perform(job):
             with zipfile.ZipFile(path) as archive:
                 members = archive.infolist()
                 if (
-                    len(members) > 10000
-                    or sum(m.file_size for m in members) > MAX_BYTES
+                    len(members) > max_members
+                    or sum(m.file_size for m in members) > max_bytes
                 ):
                     raise HTTPException(413, "압축 해제 용량 제한을 초과합니다.")
                 for member in members:
@@ -105,7 +106,10 @@ def perform(job):
         elif tarfile.is_tarfile(path):
             with tarfile.open(path) as archive:
                 members = archive.getmembers()
-                if len(members) > 10000 or sum(m.size for m in members) > MAX_BYTES:
+                if (
+                    len(members) > max_members
+                    or sum(m.size for m in members) > max_bytes
+                ):
                     raise HTTPException(413, "압축 해제 용량 제한을 초과합니다.")
                 for member in members:
                     validate(member.name)
@@ -117,9 +121,25 @@ def perform(job):
         else:
             raise HTTPException(400, "지원하지 않는 압축 형식입니다.")
         return {"ok": True, "extracted_to": output}
-    if operation == "trash_size":
-        # Size is omitted for trashed directories to avoid an automatic full scan.
-        return {"size_raw": 0}
+    if operation == "delete":
+        # permanent delete of something already validated by the caller (trash entries included)
+        path = safe_path(job["path"], allow_trash=True)
+        if path == os.path.realpath(job["root"]):
+            raise HTTPException(403, "루트 디렉토리는 변경하거나 삭제할 수 없습니다.")
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+        else:
+            os.remove(path)
+        return {"ok": True}
+    if operation == "checksum":
+        import hashlib
+
+        path = safe_path(job["path"])
+        digest = hashlib.sha256()
+        with open(path, "rb") as stream:
+            while chunk := stream.read(1024 * 1024):
+                digest.update(chunk)
+        return {"sha256": digest.hexdigest()}
     raise HTTPException(400, "지원하지 않는 작업입니다.")
 
 
@@ -133,7 +153,7 @@ if __name__ == "__main__":
                 {"error": error.detail, "status": error.status_code}, ensure_ascii=False
             )
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - the parent only needs "it failed"
         print(
             json.dumps(
                 {"error": "파일 작업에 실패했습니다.", "status": 500},

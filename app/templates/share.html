@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+{% include '_head.html' %}
+<title>{{ share.name or t('공유 링크') }} · Linuxplorer</title>
+<script type="application/json" id="boot">{{ json_block({'state': state, 'share': share}) }}</script>
+</head>
+<body class="auth share-page">
+<div class="auth-top">
+  <button class="btn ghost" data-act="lang">{{ icon('globe') }}<span>{{ 'English' if lang == 'ko' else '한국어' }}</span></button>
+  <button class="ibtn" data-act="theme-mode" aria-label="{{ t('라이트 / 다크 모드') }}">{{ icon('moon') }}</button>
+</div>
+{% if state == 'gone' %}
+<main class="auth-card">
+  <div class="big-icon warn">{{ icon('link') }}</div>
+  <h1>{{ t('링크를 열 수 없습니다') }}</h1>
+  <p class="auth-sub">{{ t('공유 링크가 없거나 만료되었습니다. 링크를 보낸 사람에게 새 링크를 요청하세요.') }}</p>
+</main>
+{% elif state == 'locked' %}
+<main class="auth-card">
+  <div class="big-icon">{{ icon('lock') }}</div>
+  <h1>{{ t('비밀번호가 필요합니다') }}</h1>
+  <p class="auth-sub">{{ t('이 공유 링크는 비밀번호로 보호되어 있습니다.') }}</p>
+  <form id="unlockForm" class="auth-form" novalidate>
+    <label for="sharePassword">{{ t('비밀번호') }}</label>
+    <input class="input" id="sharePassword" type="password" maxlength="128" autocomplete="off" autofocus required>
+    <p class="form-error" id="unlockError" role="alert" hidden></p>
+    <button class="btn primary block" type="submit">{{ t('열기') }}</button>
+  </form>
+</main>
+{% else %}
+<main class="share-card">
+  <header class="share-head">
+    <div class="share-title">{{ icon('folder' if share.is_dir else 'file') }}<h1 id="shareName">{{ share.name }}</h1></div>
+    <p class="share-meta" id="shareMeta"></p>
+  </header>
+  <div class="crumbs" id="shareCrumbs" hidden></div>
+  <div id="shareBody" class="share-body"></div>
+</main>
+{% endif %}
+<p class="auth-foot">{{ t('Linuxplorer로 공유됨 · 읽기 전용') }}</p>
+<div id="layer"></div><div class="toasts" id="toasts"></div>
+<script src="{{ asset('js/core.js') }}" defer></script>
+<script src="{{ asset('js/share.js') }}" defer></script>
+</body>
+</html>

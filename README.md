@@ -1,41 +1,200 @@
-# Linuxplorer
+<h1 align="center">Linuxplorer</h1>
 
-FastAPI 기반 파일 탐색기. UnivDash의 전체 높이 사이드바와 Prompts의 모바일 가이드를 참고한 화면, 접기/펼치기, 모바일 폴더 메뉴, 5가지 파일 보기, 6종 테마와 라이트/다크 모드를 제공합니다.
+<p align="center">
+  <b>Your server's files in any browser: desktop, tablet or phone.</b><br>
+  A self-hosted web file explorer with passkeys, two-factor sign-in and share links. No config file to edit.
+</p>
 
-상단 또는 사이드바의 **설정**에서 루트 디렉토리, 테마, 보기 방식, 목록 밀도, 미리보기, 모바일 다중 선택을 변경합니다. 루트는 서버 공통 설정으로 `.state/settings.sqlite3`에 저장되며 재시작 후에도 유지됩니다. 화면 설정은 브라우저에 저장됩니다.
+<p align="center">
+  <a href="https://www.yojun.dev/linuxplorer/">Website</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#settings">Settings</a> ·
+  <a href="#security">Security</a>
+</p>
 
-## 실행
+<p align="center">
+  <img src="./docs/assets/screens/desktop-files.png" alt="Linuxplorer: a photo folder in grid view with the preview pane" width="94%">
+</p>
 
-`.env.example`을 참고해 `.env`에 관리자 비밀번호, 루트 경로와 접속 도메인을 지정합니다. 기본 비밀번호 `changeme`는 허용되지 않습니다. `SECRET_KEY`는 32자 이상이어야 하며, 누락되거나 짧으면 `.state/session.key`에 임의의 키를 생성해 사용합니다. 기존의 약한 키로 발급한 로그인은 만료되므로 다시 로그인해야 합니다.
+Linuxplorer turns one folder on your Linux server into a file manager you open in a browser. Browse, preview, edit, upload, move, compress and share files without SSH or SFTP.
 
-```sh
+It is one FastAPI process with no database, no build step and no external CDN. Everything is set up and changed in the browser: the account, the folder it shows, the port, the limits. English and Korean interface.
+
+## Quick start
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/yojun313/linuxplorer/main/install.sh | sh
+```
+
+The installer needs `git` and `curl`, and never uses sudo. It:
+
+1. installs [uv](https://docs.astral.sh/uv/) into your home folder if it is missing,
+2. downloads Linuxplorer into `~/linuxplorer` and installs its dependencies,
+3. asks for a login name, a password (typed twice, or press Enter to generate one), the folder to browse and a port,
+4. starts it in the background and prints its address.
+
+Then manage it with the launcher:
+
+```bash
+~/linuxplorer/linuxplorer status            # is it running, and where
+~/linuxplorer/linuxplorer logs              # watch the output
+~/linuxplorer/linuxplorer down              # stop
+~/linuxplorer/linuxplorer up                # start in the background
+~/linuxplorer/linuxplorer update            # pull the latest version and restart
+~/linuxplorer/linuxplorer service install   # start at login with systemd (no sudo)
+~/linuxplorer/linuxplorer reset-password    # lost the password
+~/linuxplorer/linuxplorer reset-2fa         # lost the phone: turn two-factor off, remove passkeys
+```
+
+<details>
+<summary>Create the account in the browser instead</summary>
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/yojun313/linuxplorer/main/install.sh | LINUXPLORER_WEB=1 sh
+```
+
+The server starts without an account and prints a one-time **setup code**. Open the address, enter the code, choose a login name and password. Until an account exists nothing else is reachable, and the code is only shown where the server was started (`./linuxplorer setup-code` prints it again).
+</details>
+
+<details>
+<summary>Manual install, PM2, unattended install</summary>
+
+```bash
+git clone https://github.com/yojun313/linuxplorer.git
+cd linuxplorer
 uv sync
-pm2 start ecosystem.config.cjs
+./linuxplorer setup        # or: ./linuxplorer setup --web
+./linuxplorer start        # foreground; "up" runs it in the background
 ```
 
-HTTPS 운영 환경에서는 `COOKIE_SECURE=true`와 정확한 `ALLOWED_HOSTS`를 설정합니다. 로컬 HTTP 개발에서는 `COOKIE_SECURE=false`로 설정합니다. HTTPS 프록시 외부와 HTTP 내부의 스킴 차이는 로그인 요청을 차단하지 않습니다. Host allowlist와 CSRF 토큰 검증은 유지됩니다. `/docs`, `/redoc`, `/openapi.json`은 인증 여부와 관계없이 비활성화되어 있습니다. 공식 [FastAPI 설정 문서](https://fastapi.tiangolo.com/tutorial/metadata/#openapi-url)를 따릅니다.
+- **PM2**: `pm2 start ecosystem.config.cjs`
+- **Unattended**: `LINUXPLORER_YES=1` (user `admin`, generated password printed once, first free port from 8003), `LINUXPLORER_SERVICE=1` (also install the systemd user service), `LINUXPLORER_DIR=/path`, `LINUXPLORER_NO_START=1`.
+</details>
 
-## 응답성과 작업 제한
+### Use it from other devices
 
-- 모든 파일 조회 API의 동기 파일 작업은 이벤트 루프 밖의 전용 스레드 풀에서 실행합니다. 조회 8개, 검색 2개, 미디어 스트리밍 4개, 업로드 2개로 풀을 분리합니다. 로그인과 설정은 파일 조회 풀을 사용하지 않습니다. 포화 상태에서는 무제한 대기열을 만들지 않고 `503`을 반환합니다.
-- 압축, 압축 해제, 복사, 이동, 폴더 다운로드 준비, 폴더 용량 계산은 별도 프로세스로 실행합니다. 최대 2개, 30초 제한이며 초과 시 프로세스를 종료하고 `504`를 반환합니다. 제한은 웹 프로세스별로 적용됩니다.
-- 파일 스트림은 256KB 단위로 읽고, Range 응답은 최대 2MB로 제한합니다. 파일 전체에 대한 `WILLNEED` 디스크 사전 읽기를 요청하지 않습니다.
-- 텍스트 미리보기는 앞부분 128KB만 읽습니다. 큰 이미지(16MB 초과)와 PDF(32MB 초과)는 자동으로 읽지 않고 다운로드 링크를 표시합니다. 숨겨진 보기의 이미지와 미리보기는 요청하지 않습니다. 파일을 바꾸거나 닫으면 이전 미리보기를 취소하고 영상 재생도 중단합니다.
-- 폴더 목록은 최대 5만 항목 또는 2초 동안 조회합니다. 일부 목록만 조회됐으면 이를 표시합니다. 검색도 2초 동안 수행합니다. 폴더 목록을 열 때 모든 하위 폴더의 항목 수나 용량을 재귀 계산하지 않습니다.
-- 업로드는 파일당 1GB, 한 번에 100개, HTTP 요청당 1GB까지 허용합니다. 압축 해제는 최대 1만 항목 / 2GB입니다. 시간 제한으로 중단된 복사·압축에는 일부 생성된 파일이 남을 수 있습니다.
-- 개발용 자동 재시작과 PM2 파일 감시는 끄고 종료 대기는 5초로 제한합니다. PM2 설정은 7초 종료 제한과 384MB 메모리 재시작 기준을 제공합니다.
+Linuxplorer listens on `127.0.0.1` by default. To reach it from another computer or a phone, put it behind HTTPS: [Tailscale Funnel](https://tailscale.com/kb/1223/funnel) or a Cloudflare Tunnel are the quickest; nginx and Caddy work too. Then open **Settings › Network**, add your domain to *Allowed domains* and turn on *HTTPS only*. The same page shows a ready nginx snippet.
 
-하나의 오래 걸리는 작업이 웹 이벤트 루프를 점유하지 않도록 격리했습니다. 디스크 장애, 커널의 중단 불가능한 I/O 대기, 시스템 전체 자원 고갈까지 애플리케이션이 차단할 수는 없습니다.
+On a phone, open the site and choose **Add to Home Screen**: it runs full screen with its own icon.
 
-## 보안
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="./docs/assets/screens/mobile-list.png" alt="File list on a phone" width="100%"><br><sub>Files</sub></td>
+    <td align="center" width="25%"><img src="./docs/assets/screens/mobile-grid.png" alt="Photo grid on a phone" width="100%"><br><sub>Thumbnails</sub></td>
+    <td align="center" width="25%"><img src="./docs/assets/screens/mobile-viewer.png" alt="Image viewer on a phone" width="100%"><br><sub>Viewer</sub></td>
+    <td align="center" width="25%"><img src="./docs/assets/screens/mobile-security.png" alt="Security settings on a phone" width="100%"><br><sub>Sign-in &amp; security</sub></td>
+  </tr>
+</table>
 
-로그인 쿠키는 HttpOnly/SameSite=Strict이며 HTTPS에서는 Secure를 사용합니다. 상태 변경 API와 로그인/로그아웃은 CSRF 검증을 적용합니다. 로그인 실패는 IP별 15분에 10회로 제한합니다(현재 단일 프로세스 메모리 기준). 실제 경로로 루트 경계를 확인하고 `.env`, 인증 키 디렉토리, 실행 상태, 시스템 민감 경로 및 특수 파일을 차단합니다. 심볼릭 링크는 목록에서 제외합니다. 업로드 파일명과 압축 멤버 경로를 검증하며 루트 자체의 삭제/이동/이름 변경을 차단합니다. HTML/SVG 파일 응답에는 별도 CSP sandbox를 적용하고 서버 내부 오류는 응답에 노출하지 않습니다.
+## Features
 
-## 검증
+### Files
 
-```sh
-.venv/bin/python -m unittest discover -s tests -v
-uv run --with playwright python -m unittest discover -s tests -v
+| | |
+|---|---|
+| **Browse without reloads** | Folder tree, breadcrumbs you can type into, list and thumbnail grid, sorting, favorites, recent files. The address bar always holds a link back to the same place. |
+| **Thumbnails** | Image folders show cached WebP thumbnails instead of downloading every original, so a folder with thousands of photos opens quickly. |
+| **Viewer** | Images with slideshow, video and audio with seeking, PDF, and text with line numbers. |
+| **Editor** | Edit text and code in place and save with `Ctrl+S`. A save is refused if the file changed on the server meanwhile, unless you choose to overwrite. |
+| **File operations** | Upload (drag files or whole folders in), download (folders and multiple selections as a zip), rename, copy, cut, paste, drag to move, duplicate, compress, extract (zip / tar), SHA-256, folder size. |
+| **Trash** | Deleted items go to a trash you can restore from; old entries are removed automatically after a period you choose. |
+| **Search** | By name under the current folder or everywhere, ranked by relevance, time-boxed so a huge disk cannot stall it. |
+| **Share links** | Read-only links to a file or a folder for people without an account. Always expiring, optionally password-protected. |
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="./docs/assets/screens/desktop-editor.png" alt="Text editor" width="100%"><br><sub>Edit code and text in place</sub></td>
+    <td align="center" width="50%"><img src="./docs/assets/screens/desktop-viewer.png" alt="Image viewer" width="100%"><br><sub>Viewer with slideshow</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="./docs/assets/screens/desktop-menu.png" alt="Context menu" width="100%"><br><sub>Right-click for every action</sub></td>
+    <td align="center" width="50%"><img src="./docs/assets/screens/desktop-shared-page.png" alt="A shared folder as a visitor sees it" width="100%"><br><sub>What a visitor sees behind a share link</sub></td>
+  </tr>
+</table>
+
+### Sign-in
+
+| | |
+|---|---|
+| **Passkeys** | Sign in with your device's fingerprint, face or PIN: no password, no code. A passkey on your phone can sign in another computer by scanning a QR code. Needs HTTPS (or `localhost`). |
+| **Two-factor authentication** | Scan a QR code with an authenticator app. Ten one-time recovery codes for when the phone is not at hand. |
+| **Signed-in devices** | See every session and sign any of them out, or all others at once. |
+| **Activity log** | Sign-ins, failed attempts, security changes and share links, with address and device. |
+| **Security review** | Settings shows what is still worth fixing: no second factor, plain HTTP on a network, missing allowed domain. |
+
+<p align="center">
+  <img src="./docs/assets/screens/desktop-settings-security.png" alt="Sign-in and security settings" width="80%">
+</p>
+
+### The rest
+
+Works in any modern browser on desktop, tablet and phone · installable as an app · keyboard shortcuts · six themes in dark and light · English and Korean · display settings stored on the server, so every device looks the same.
+
+## Settings
+
+There is no `.env` to edit. **Settings** in the app covers everything and applies it at once (only the bind address and port need a restart, which the page can do for you).
+
+| Section | What you can change |
+|---|---|
+| **Files** | Root folder, read-only mode, trash and its retention, thumbnails, extra names to hide |
+| **Display** | Theme, light / dark, density, language, single-click open, hidden files |
+| **Sign-in & security** | Password, two-factor, passkeys, devices, session lifetime, lock-out after failed sign-ins |
+| **Network** | Who can connect, port, allowed domains, HTTPS only, restart |
+| **Limits** | Upload size, editor size, time limit and concurrency of big jobs, extraction limits |
+| **Sharing** | Share links on / off, default and maximum lifetime, require a password |
+| **Activity** | The audit log |
+
+Settings that change who can reach what (root folder, network, sign-in rules) ask for your password or a passkey again if you have not confirmed it in the last ten minutes.
+
+Optional environment variables: `LINUXPLORER_STATE_DIR` (where the private state lives, default `.state/` next to the code), `LINUXPLORER_HOST` / `LINUXPLORER_PORT` (override the saved bind address for one run).
+
+<details>
+<summary>Upgrading from a version that used .env</summary>
+
+On the first start, `ROOT_DIR`, `PORT`, `ALLOWED_HOSTS`, `COOKIE_SECURE` and the login (`ADMIN_USERNAME` / `ADMIN_PASSWORD`) are imported once: the password as a hash. After that `.env` is not read for settings any more. Delete the `ADMIN_PASSWORD` line; Settings reminds you while it is still there.
+</details>
+
+## Security
+
+Linuxplorer can read and change every file under its root folder, so treat access to it like shell access.
+
+- **Sign-in**: PBKDF2 password hash (600,000 rounds), TOTP that never accepts a code twice, recovery codes stored as hashes, passkeys with user verification required (only public keys are stored, challenges are single-use and server-side), lock-out per address and overall, the same answer for a wrong name and a wrong password.
+- **Sessions**: a random ID in an `HttpOnly`, `SameSite=Strict` cookie (`__Host-` and `Secure` with *HTTPS only*); the server stores only its hash. Idle and absolute expiry, sign out everywhere, a password change signs other devices out.
+- **Step-up**: security-relevant changes need the password or a passkey again within ten minutes, so an unlocked browser alone cannot open the server up.
+- **Browser**: no external CDN, `script-src 'self'` with no inline script anywhere, same-origin `Origin` plus a CSRF token on every write, Host allow-list against DNS rebinding, no `/docs` or OpenAPI endpoints, HSTS over HTTPS.
+- **Paths**: every path is resolved and checked against the root on each request. Links are followed only when their target stays inside the root. Keys and credentials (`.ssh`, `.env`, `.git`, `.aws`, `id_*`…), the app's own state and system folders are never listed, read or written.
+- **Your files are shown, never run**: previews are served with a sandboxing Content-Security-Policy; scripts and stylesheets are sent as plain text; downloads as attachments.
+- **Uploads and archives**: names are validated, sizes limited before the body is read, extraction refuses path traversal, links and oversized archives.
+- **Share links**: 256-bit tokens stored as hashes, mandatory expiry, optional password with lock-out; a visitor sees paths relative to the share only.
+- **Responsiveness**: file work runs in bounded thread pools and big jobs in separate, time-limited processes, so one slow operation cannot freeze the app.
+- **First run**: until an account exists, only the setup page answers, and it needs a code that is shown only on the server.
+
+Found a problem? Please open a private security advisory on GitHub rather than a public issue.
+
+## Requirements
+
+- **Linux** (developed on Ubuntu) with `git` and `curl`. Python 3.14 is installed by uv. macOS should work but is not tested; on Windows use WSL.
+- Optional: an HTTPS reverse proxy for access from other devices.
+
+## Project structure
+
+```
+app/
+  main.py, security.py, config.py, audit.py, pages.py, paths.py
+  i18n/                 translation core and en.json
+  routes/               auth, explorer (files), settings, share links
+  services/             account and sessions, passkeys, path guard, jobs, thumbnails, shares
+  templates/            the four pages: app shell, sign-in, setup, shared link
+  static/               scripts, one stylesheet, icons, font (no build step)
+tools/
+  setup.py              terminal setup and recovery
+install.sh              one-line installer
+linuxplorer             launcher (up / down / status / logs / update / service …)
+run.py                  server entry point
 ```
 
-브라우저 검증은 설치된 `/usr/bin/google-chrome`을 사용합니다. 임시 루트와 별도 서버에서 문서 접근 차단, 인증, 프록시 로그인, CSRF, 경로 탈출, 업로드, 압축 해제, 루트 저장/재시작 유지, 대용량 스트리밍 중 다른 API 응답, 스레드 풀 포화와 작업 시간 제한을 검사합니다. 브라우저에서는 320~1440px, 사이드바 접기/저장, 모바일 메뉴, 설정, 12개 테마 조합, 파일 열기를 검증합니다.
+## Contributing
+
+- **Translations**: Korean is the source language in the code; English lives in `app/i18n/en.json`.
+- **Checks**: `uvx ruff format` and `uvx ruff check` for Python, `node --check` for scripts.

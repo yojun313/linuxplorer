@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linuxplorer — your server's files in any browser</title>
+<meta name="description" content="A self-hosted web file explorer for your Linux server. Browse, preview, edit, upload and share files from a desktop or a phone. Passkeys, two-factor sign-in, share links, and every setting in the browser.">
+<meta property="og:title" content="Linuxplorer — your server's files in any browser">
+<meta property="og:description" content="Self-hosted web file explorer with passkeys, two-factor sign-in and share links. One command to install, no config file to edit.">
+<meta property="og:image" content="https://www.yojun.dev/linuxplorer/assets/screens/desktop-files.png">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#070b16">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #070b16; --bg-2: #0c1222; --card: #101829; --line: #1e2a44; --text: #e6ebf5; --muted: #93a0b8;
+    --accent: #5b8cff; --accent-2: #9b7bff; --ok: #34d399;
+    --radius: 16px; --max: 1120px;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) { --bg: #f6f8fc; --bg-2: #eef2f9; --card: #ffffff; --line: #dbe2ee; --text: #0f172a; --muted: #55627a; --accent: #3b6ef5; --accent-2: #7c5cf0; --ok: #059669; }
+  }
+  :root[data-theme="light"] { --bg: #f6f8fc; --bg-2: #eef2f9; --card: #ffffff; --line: #dbe2ee; --text: #0f172a; --muted: #55627a; --accent: #3b6ef5; --accent-2: #7c5cf0; --ok: #059669; }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Apple SD Gothic Neo", sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: inherit; }
+  img { max-width: 100%; height: auto; display: block; }
+  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 20px; }
+  .grad { background: linear-gradient(90deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+  header { position: sticky; top: 0; z-index: 10; backdrop-filter: blur(12px); background: color-mix(in srgb, var(--bg) 82%, transparent); border-bottom: 1px solid var(--line); }
+  .nav { display: flex; align-items: center; gap: 20px; height: 60px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 19px; text-decoration: none; letter-spacing: -.01em; }
+  .brand img { width: 30px; height: 30px; border-radius: 8px; }
+  .nav nav { margin-left: auto; display: flex; align-items: center; gap: 22px; font-size: 14px; color: var(--muted); }
+  .nav nav a { text-decoration: none; }
+  .nav nav a:hover { color: var(--text); }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 12px; font-weight: 700; font-size: 14px; text-decoration: none; border: 1px solid var(--line); background: var(--card); cursor: pointer; color: var(--text); font-family: inherit; }
+  .btn.primary { border: 0; color: #fff; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+  .icon-btn { width: 38px; height: 38px; padding: 0; justify-content: center; }
+  @media (max-width: 720px) { .nav nav a:not(.btn) { display: none; } }
+
+  .hero { padding: 72px 0 40px; text-align: center; background: radial-gradient(900px 420px at 50% -10%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%); }
+  .eyebrow { display: inline-flex; gap: 8px; align-items: center; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); font-size: 12.5px; color: var(--muted); font-weight: 600; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  h1 { font-size: clamp(34px, 6vw, 60px); line-height: 1.08; letter-spacing: -.03em; margin: 22px auto 16px; max-width: 880px; text-wrap: balance; }
+  .lead { font-size: clamp(16px, 2.2vw, 19px); color: var(--muted); max-width: 720px; margin: 0 auto; text-wrap: pretty; }
+  .install { margin: 30px auto 0; max-width: 780px; display: flex; align-items: center; gap: 10px; padding: 12px 12px 12px 18px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg-2); text-align: left; }
+  .install code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .install code::before { content: "$ "; color: var(--muted); }
+  .cta { margin-top: 18px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+  .note { margin-top: 14px; font-size: 13px; color: var(--muted); }
+  .shot { margin: 46px auto 0; border-radius: 18px; overflow: hidden; border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(0, 0, 0, .45); background: var(--card); }
+  .shot img { width: 100%; aspect-ratio: 16 / 10; }
+
+  section { padding: 76px 0; }
+  section.alt { background: var(--bg-2); border-block: 1px solid var(--line); }
+  h2 { font-size: clamp(26px, 4vw, 38px); letter-spacing: -.02em; line-height: 1.15; margin: 0 0 12px; text-wrap: balance; }
+  .sub { color: var(--muted); max-width: 680px; margin: 0 0 36px; text-wrap: pretty; }
+  .center { text-align: center; } .center .sub { margin-inline: auto; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+  .card { padding: 22px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--card); }
+  .card h3 { margin: 12px 0 6px; font-size: 17px; letter-spacing: -.01em; }
+  .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
+  .ico { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+  .ico svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+  .split { display: grid; grid-template-columns: 1fr 1.25fr; gap: 44px; align-items: center; }
+  .split.flip > :first-child { order: 2; }
+  .split ul { margin: 18px 0 0; padding: 0; list-style: none; display: grid; gap: 12px; }
+  .split li { display: flex; gap: 10px; color: var(--muted); font-size: 15px; }
+  .split li::before { content: "✓"; color: var(--ok); font-weight: 800; }
+  .split li b { color: var(--text); font-weight: 650; }
+  .frame { border-radius: 16px; overflow: hidden; border: 1px solid var(--line); box-shadow: 0 20px 60px rgba(0, 0, 0, .35); }
+  .frame img { width: 100%; }
+  @media (max-width: 860px) { .split { grid-template-columns: 1fr; gap: 26px; } .split.flip > :first-child { order: 0; } }
+
+  .phones { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
+  .phone { border-radius: 26px; overflow: hidden; border: 1px solid var(--line); background: var(--card); box-shadow: 0 16px 44px rgba(0, 0, 0, .35); }
+  .phone img { width: 100%; aspect-ratio: 390 / 844; object-fit: cover; }
+  .cap { text-align: center; font-size: 13px; color: var(--muted); margin-top: 10px; }
+  @media (max-width: 760px) { .phones { grid-template-columns: repeat(2, 1fr); } }
+
+  .steps { counter-reset: s; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; }
+  .step { counter-increment: s; padding: 22px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--card); }
+  .step::before { content: counter(s); display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font-weight: 800; font-size: 14px; color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+  .step h3 { margin: 12px 0 6px; font-size: 16.5px; } .step p { margin: 0; color: var(--muted); font-size: 14.5px; }
+  pre { margin: 18px 0 0; padding: 16px 18px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg); overflow-x: auto; font: 13.5px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; text-align: left; }
+  pre .c { color: var(--muted); }
+  details { border-bottom: 1px solid var(--line); padding: 16px 0; }
+  summary { cursor: pointer; font-weight: 650; font-size: 16.5px; }
+  details p { color: var(--muted); margin: 10px 0 0; max-width: 780px; }
+  code.i { font: 13.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 2px 6px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  footer { padding: 36px 0 48px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); }
+  footer .wrap { display: flex; gap: 18px; flex-wrap: wrap; justify-content: space-between; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="brand" href="#"><img src="assets/icon.png" alt="">Linuxplorer</a>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#security">Security</a>
+      <a href="#install">Install</a>
+      <a href="#faq">FAQ</a>
+      <button class="btn icon-btn" id="themeBtn" aria-label="Light / dark">◐</button>
+      <a class="btn primary" href="https://github.com/yojun313/linuxplorer">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<div class="hero">
+  <div class="wrap">
+    <span class="eyebrow"><span class="dot"></span>Self-hosted · no database · no build step</span>
+    <h1>Your server's files, <span class="grad">in any browser</span></h1>
+    <p class="lead">Linuxplorer turns a folder on your Linux server into a file manager you open from a desktop, a tablet or a phone. Browse, preview, edit, upload and share, with passkeys and two-factor sign-in built in.</p>
+    <div class="install">
+      <code id="cmd">curl -fsSL https://raw.githubusercontent.com/yojun313/linuxplorer/main/install.sh | sh</code>
+      <button class="btn" id="copyBtn">Copy</button>
+    </div>
+    <p class="note">Needs git and curl. Never uses sudo. Asks for a login, a folder and a port, then starts.</p>
+    <div class="cta">
+      <a class="btn primary" href="#install">How to install</a>
+      <a class="btn" href="https://github.com/yojun313/linuxplorer#readme">Read the docs</a>
+    </div>
+    <div class="shot"><img src="assets/screens/desktop-files.png" alt="A photo folder in grid view with thumbnails and the preview pane" width="2160" height="1350"></div>
+  </div>
+</div>
+
+<section id="features">
+  <div class="wrap">
+    <div class="center">
+      <h2>Everything you reach for SSH or SFTP to do</h2>
+      <p class="sub">One page, no reloads. The address bar always holds a link back to where you are.</p>
+    </div>
+    <div class="grid">
+      <div class="card"><span class="ico"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><h3>Browse fast</h3><p>Folder tree, typed paths, list and thumbnail grid, favorites, recent files. Image folders use cached thumbnails, so thousands of photos open quickly.</p></div>
+      <div class="card"><span class="ico"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg></span><h3>View and edit</h3><p>Images with slideshow, video and audio with seeking, PDF, and a text editor that saves with Ctrl+S and warns when the file changed underneath you.</p></div>
+      <div class="card"><span class="ico"><svg viewBox="0 0 24 24"><path d="M12 15.500V4M7.5 8.500L12 4l4.5 4.500M4 15.500V19a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3.5"/></svg></span><h3>Move things around</h3><p>Drag files or whole folders in to upload. Download a selection as a zip. Rename, copy, cut, paste, drag to move, compress, extract.</p></div>
+      <div class="card"><span class="ico"><svg viewBox="0 0 24 24"><circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="M8.2 10.800l7.6-4.100M8.2 13.200l7.6 4.1"/></svg></span><h3>Share links</h3><p>Send a read-only link to a file or a folder. It always expires, can carry a password, and shows nothing outside what you shared.</p></div>
+      <div class="card"><span class="ico"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.500h6V7M6 7l1 13h10l1-13M10 11v5.500M14 11v5.5"/></svg></span><h3>Trash, not regret</h3><p>Deleted items go to a trash you can restore from. Old entries are cleared after the period you choose.</p></div>
+      <div class="card"><span class="ico"><svg viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg></span><h3>Settings in the browser</h3><p>No config file. The folder it shows, the port, limits, sharing rules and sign-in policy are all changed in Settings and applied at once.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="alt" id="security">
+  <div class="wrap split">
+    <div>
+      <h2>Built like the front door it is</h2>
+      <p class="sub" style="margin-bottom:0">A file explorer can read and change everything under its folder. Linuxplorer treats that like shell access.</p>
+      <ul>
+        <li><span><b>Passkeys.</b> Sign in with a fingerprint, face or PIN. A passkey on your phone signs in another computer by QR code.</span></li>
+        <li><span><b>Two-factor sign-in.</b> Authenticator app codes that are never accepted twice, plus one-time recovery codes.</span></li>
+        <li><span><b>Server-side sessions.</b> See every signed-in device and sign any of them out.</span></li>
+        <li><span><b>Step-up confirmation.</b> Changing the root folder, the network or sign-in rules asks for your password or passkey again.</span></li>
+        <li><span><b>Your files are shown, never run.</b> No inline scripts anywhere; previews are sandboxed.</span></li>
+        <li><span><b>Secrets stay hidden.</b> <code class="i">.ssh</code>, <code class="i">.env</code>, <code class="i">.git</code>, keys and system folders are never listed or opened; links cannot lead outside the root.</span></li>
+        <li><span><b>Audit log and security review.</b> Who signed in, what changed, and what is still worth fixing.</span></li>
+      </ul>
+    </div>
+    <div class="frame"><img src="assets/screens/desktop-settings-security.png" alt="Sign-in and security settings: security review, two-factor authentication, passkeys, devices" width="2160" height="1350" loading="lazy"></div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap split flip">
+    <div class="frame"><img src="assets/screens/desktop-editor.png" alt="Editing a Python file in the built-in editor" width="2160" height="1350" loading="lazy"></div>
+    <div>
+      <h2>Fix a config without opening a terminal</h2>
+      <p class="sub" style="margin-bottom:0">Open a text or code file, press Edit, save with Ctrl+S.</p>
+      <ul>
+        <li><span><b>Safe saves.</b> Written next to the file and swapped in, so a failed save never leaves half a file.</span></li>
+        <li><span><b>No silent overwrites.</b> If the file changed on the server while you had it open, you are asked first.</span></li>
+        <li><span><b>Read-only mode.</b> One switch blocks every change when you only want to look.</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="alt">
+  <div class="wrap">
+    <div class="center">
+      <h2>The same app on your phone</h2>
+      <p class="sub">A touch layout with a tab bar and bottom sheets. Add it to the home screen and it runs full screen.</p>
+    </div>
+    <div class="phones">
+      <div><div class="phone"><img src="assets/screens/mobile-list.png" alt="File list on a phone" loading="lazy"></div><p class="cap">Files</p></div>
+      <div><div class="phone"><img src="assets/screens/mobile-grid.png" alt="Photo thumbnails on a phone" loading="lazy"></div><p class="cap">Thumbnails</p></div>
+      <div><div class="phone"><img src="assets/screens/mobile-viewer.png" alt="Image viewer on a phone" loading="lazy"></div><p class="cap">Viewer</p></div>
+      <div><div class="phone"><img src="assets/screens/mobile-security.png" alt="Security settings on a phone" loading="lazy"></div><p class="cap">Sign-in &amp; security</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap split">
+    <div>
+      <h2>Share without making accounts</h2>
+      <p class="sub" style="margin-bottom:0">Right-click a file or folder, pick how long the link lives, optionally add a password.</p>
+      <ul>
+        <li><span><b>Read-only.</b> Visitors can look and download, nothing else.</span></li>
+        <li><span><b>Always expires.</b> From one hour to the maximum you set.</span></li>
+        <li><span><b>Revocable.</b> One click removes a link; turning sharing off kills all of them.</span></li>
+        <li><span><b>Not recoverable from disk.</b> The server stores only a hash of each link.</span></li>
+      </ul>
+    </div>
+    <div class="frame"><img src="assets/screens/desktop-shared-page.png" alt="A shared folder as a visitor sees it" width="1800" height="1140" loading="lazy"></div>
+  </div>
+</section>
+
+<section class="alt" id="install">
+  <div class="wrap">
+    <div class="center">
+      <h2>Running in a minute</h2>
+      <p class="sub">One command installs it into your home folder. No sudo, no database, no build step.</p>
+    </div>
+    <div class="steps">
+      <div class="step"><h3>Run the installer</h3><p>It installs <a href="https://docs.astral.sh/uv/">uv</a> if needed, downloads Linuxplorer into <code class="i">~/linuxplorer</code> and installs its dependencies.</p></div>
+      <div class="step"><h3>Answer four questions</h3><p>Login name, password (or let it generate one), the folder to browse, and a port. Or finish in the browser with a one-time setup code.</p></div>
+      <div class="step"><h3>Open the address</h3><p>Sign in, then add a passkey or two-factor sign-in in Settings. For access from outside, put it behind HTTPS; Settings shows how.</p></div>
+    </div>
+<pre><span class="c"># install</span>
+curl -fsSL https://raw.githubusercontent.com/yojun313/linuxplorer/main/install.sh | sh
+
+<span class="c"># afterwards</span>
+~/linuxplorer/linuxplorer status            <span class="c"># is it running, and where</span>
+~/linuxplorer/linuxplorer update            <span class="c"># pull the latest version and restart</span>
+~/linuxplorer/linuxplorer service install   <span class="c"># start at login with systemd (no sudo)</span>
+~/linuxplorer/linuxplorer reset-password    <span class="c"># lost the password</span></pre>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <h2>Questions</h2>
+    <details><summary>Is it safe to put on the internet?</summary><p>Put it behind HTTPS (Tailscale Funnel, Cloudflare Tunnel, nginx or Caddy), set your domain under Settings › Network, turn on HTTPS only, and add a passkey or two-factor sign-in. The Security review in Settings tells you which of these is still missing. By default it only listens on this computer.</p></details>
+    <details><summary>Which files can it reach?</summary><p>Only what is under the root folder you choose, with the permissions of the user running it. Sensitive names (<code class="i">.ssh</code>, <code class="i">.env</code>, <code class="i">.git</code>, keys), its own state and system folders are blocked even inside the root, and you can add more names to hide.</p></details>
+    <details><summary>I lost my password or my phone.</summary><p>On the server: <code class="i">./linuxplorer reset-password</code> sets a new password, <code class="i">./linuxplorer reset-2fa</code> turns two-factor off and removes passkeys. Both need shell access to the server, which is the point.</p></details>
+    <details><summary>Does it need a database, Node.js or Docker?</summary><p>No. It is one Python process. State is a few JSON files in a private folder. Scripts and styles are plain files with no build step and no CDN.</p></details>
+    <details><summary>Can several people use it?</summary><p>It has one administrator account. For other people, use share links: read-only, expiring, optionally password-protected.</p></details>
+    <details><summary>Which languages does it speak?</summary><p>English and Korean. It follows the browser, and you can switch in Settings or on the sign-in page.</p></details>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>Linuxplorer · self-hosted web file explorer</span>
+    <span><a href="https://github.com/yojun313/linuxplorer">GitHub</a> · <a href="https://github.com/yojun313/linuxplorer#security">Security</a> · <a href="https://github.com/yojun313/linuxplorer/issues">Issues</a></span>
+  </div>
+</footer>
+<script>
+  document.getElementById('copyBtn').addEventListener('click', async (event) => {
+    try { await navigator.clipboard.writeText(document.getElementById('cmd').textContent); event.target.textContent = 'Copied'; setTimeout(() => { event.target.textContent = 'Copy'; }, 1600); } catch (_) { /* select by hand */ }
+  });
+  document.getElementById('themeBtn').addEventListener('click', () => {
+    const root = document.documentElement;
+    const dark = root.dataset.theme ? root.dataset.theme === 'dark' : !matchMedia('(prefers-color-scheme: light)').matches;
+    root.dataset.theme = dark ? 'light' : 'dark';
+  });
+</script>
+</body>
+</html>

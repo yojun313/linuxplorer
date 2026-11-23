@@ -1,17 +1,27 @@
 [project]
 name = "linuxplorer"
-version = "0.1.0"
-description = "Add your description here"
+version = "1.0.0"
+description = "Self-hosted web file explorer for your Linux server: passkeys, two-factor sign-in, share links, everything configured in the browser"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
     "aiofiles>=25.1.0",
-    "bcrypt>=5.0.0",
     "fastapi>=0.138.0",
     "jinja2>=3.1.6",
-    "passlib[bcrypt]>=1.7.4",
+    "pillow>=13.0.0",
     "python-dotenv>=1.2.2",
-    "python-jose[cryptography]>=3.5.0",
     "python-multipart>=0.0.32",
+    "segno>=1.6.6",
     "uvicorn[standard]>=0.49.0",
+    "webauthn>=3.0.1",
 ]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "B", "BLE", "PLE", "S110", "UP"]
+ignore = ["B008"]  # FastAPI declares dependencies as argument defaults
+
+[tool.ruff.lint.per-file-ignores]
+# these set up sys.path / the environment before importing the app
+"run.py" = ["E402"]
+"app/main.py" = ["E402"]
+"tools/*" = ["E402"]
