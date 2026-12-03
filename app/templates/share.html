@@ -2,45 +2,52 @@
 <html lang="{{ lang }}">
 <head>
 {% include '_head.html' %}
-<title>{{ share.name or t('공유 링크') }} · Linuxplorer</title>
-<script type="application/json" id="boot">{{ json_block({'state': state, 'share': share}) }}</script>
+<meta name="robots" content="noindex, nofollow, noarchive">
+<title>{% if name %}{{ name }} · {% endif %}{{ t('파일 받기') }} · Linuxplorer</title>
 </head>
 <body class="auth share-page">
 <div class="auth-top">
   <button class="btn ghost" data-act="lang">{{ icon('globe') }}<span>{{ 'English' if lang == 'ko' else '한국어' }}</span></button>
   <button class="ibtn" data-act="theme-mode" aria-label="{{ t('라이트 / 다크 모드') }}">{{ icon('moon') }}</button>
 </div>
-{% if state == 'gone' %}
-<main class="auth-card">
+<main class="auth-card share-get">
+{% if missing %}
   <div class="big-icon warn">{{ icon('link') }}</div>
-  <h1>{{ t('링크를 열 수 없습니다') }}</h1>
-  <p class="auth-sub">{{ t('공유 링크가 없거나 만료되었습니다. 링크를 보낸 사람에게 새 링크를 요청하세요.') }}</p>
-</main>
-{% elif state == 'locked' %}
-<main class="auth-card">
+  <h1>{{ t('링크가 없거나 만료되었습니다') }}</h1>
+  <p class="auth-sub">{{ t('받을 수 있는 시간이 지났거나, 보낸 사람이 링크를 끊었습니다.') }}</p>
+{% elif locked %}
+  <div class="big-icon warn">{{ icon('clock') }}</div>
+  <h1>{{ t('잠시 뒤 다시 시도해 주세요') }}</h1>
+  <p class="auth-sub">{{ t('잘못된 링크를 너무 많이 열었습니다.') }}</p>
+{% elif code_locked %}
+  <div class="big-icon warn">{{ icon('clock') }}</div>
+  <h1>{{ t('잠시 뒤 다시 시도해 주세요') }}</h1>
+  <p class="auth-sub">{{ wait_text }}</p>
+{% elif need_code %}
   <div class="big-icon">{{ icon('lock') }}</div>
-  <h1>{{ t('비밀번호가 필요합니다') }}</h1>
-  <p class="auth-sub">{{ t('이 공유 링크는 비밀번호로 보호되어 있습니다.') }}</p>
-  <form id="unlockForm" class="auth-form" novalidate>
-    <label for="sharePassword">{{ t('비밀번호') }}</label>
-    <input class="input" id="sharePassword" type="password" maxlength="128" autocomplete="off" autofocus required>
-    <p class="form-error" id="unlockError" role="alert" hidden></p>
-    <button class="btn primary block" type="submit">{{ t('열기') }}</button>
+  <h1>{{ t('접근 코드가 필요합니다') }}</h1>
+  <p class="auth-sub">{{ t('보낸 사람에게 따로 받은 코드를 넣으면 받을 수 있습니다.') }}</p>
+  <form method="post" action="{{ action }}" autocomplete="off" class="auth-form">
+    <input name="code" class="input share-code" inputmode="text" autocapitalize="characters" autocomplete="one-time-code" spellcheck="false" maxlength="20" placeholder="XXXX-XXXX-XXXX" aria-label="{{ t('접근 코드') }}" required autofocus>
+    {% if wrong %}<p class="form-error" role="alert">{{ t('접근 코드가 맞지 않습니다. 다시 넣어 주세요.') }}</p>{% endif %}
+    <button class="btn primary block" type="submit">{{ icon('download') }}<span>{{ t('코드 확인하고 내려받기') }}</span></button>
   </form>
-</main>
+{% elif busy %}
+  <div class="big-icon warn">{{ icon('clock') }}</div>
+  <h1>{{ t('받는 사람이 많습니다') }}</h1>
+  <p class="auth-sub">{{ t('조금 뒤 이 페이지를 새로 고쳐 다시 받아 주세요.') }}</p>
 {% else %}
-<main class="share-card">
-  <header class="share-head">
-    <div class="share-title">{{ icon('folder' if share.is_dir else 'file') }}<h1 id="shareName">{{ share.name }}</h1></div>
-    <p class="share-meta" id="shareMeta"></p>
-  </header>
-  <div class="crumbs" id="shareCrumbs" hidden></div>
-  <div id="shareBody" class="share-body"></div>
-</main>
+  <div class="big-icon">{{ icon('archive' if is_dir else 'file') }}</div>
+  <h1 class="share-name">{{ name }}</h1>
+  <p class="auth-sub">{% if is_dir %}{{ t('폴더 (zip)') }} · {% endif %}{{ size }}</p>
+  <form method="post" action="{{ action }}" class="auth-form">
+    <button class="btn primary block" type="submit">{{ icon('download') }}<span>{{ t('내려받기') }}</span></button>
+  </form>
+  <p class="auth-hint">{{ expires_text }}{% if left_text %} · <strong class="share-left">{{ left_text }}</strong>{% endif %}</p>
 {% endif %}
-<p class="auth-foot">{{ t('Linuxplorer로 공유됨 · 읽기 전용') }}</p>
+</main>
+<p class="auth-foot">{{ t('Linuxplorer로 공유됨') }}</p>
 <div id="layer"></div><div class="toasts" id="toasts"></div>
 <script src="{{ asset('js/core.js') }}" defer></script>
-<script src="{{ asset('js/share.js') }}" defer></script>
 </body>
 </html>

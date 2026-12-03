@@ -100,7 +100,7 @@ On a phone, open the site and choose **Add to Home Screen**: it runs full screen
 | **File operations** | Upload (drag files or whole folders in), download (folders and multiple selections as a zip), rename, copy, cut, paste, drag to move, duplicate, compress, extract (zip / tar), SHA-256, folder size. |
 | **Trash** | Deleted items go to a trash you can restore from; old entries are removed automatically after a period you choose. |
 | **Search** | By name under the current folder or everywhere, ranked by relevance, time-boxed so a huge disk cannot stall it. |
-| **Share links** | Read-only links to a file or a folder for people without an account. Always expiring, optionally password-protected. |
+| **Share links** | A download link to one file or one folder (packed as a zip) for people without an account. Always expiring, with an optional download limit and an optional access code sent separately. |
 
 <table>
   <tr>
@@ -109,7 +109,7 @@ On a phone, open the site and choose **Add to Home Screen**: it runs full screen
   </tr>
   <tr>
     <td align="center" width="50%"><img src="./docs/assets/screens/desktop-menu.png" alt="Context menu" width="100%"><br><sub>Right-click for every action</sub></td>
-    <td align="center" width="50%"><img src="./docs/assets/screens/desktop-shared-page.png" alt="A shared folder as a visitor sees it" width="100%"><br><sub>What a visitor sees behind a share link</sub></td>
+    <td align="center" width="50%"><img src="./docs/assets/screens/desktop-shared-page.png" alt="The download page a visitor sees" width="100%"><br><sub>What a visitor sees behind a share link</sub></td>
   </tr>
 </table>
 
@@ -142,7 +142,7 @@ There is no `.env` to edit. **Settings** in the app covers everything and applie
 | **Sign-in & security** | Password, two-factor, passkeys, devices, session lifetime, lock-out after failed sign-ins |
 | **Network** | Who can connect, port, allowed domains, HTTPS only, restart |
 | **Limits** | Upload size, editor size, time limit and concurrency of big jobs, extraction limits |
-| **Sharing** | Share links on / off, default and maximum lifetime, require a password |
+| **Sharing** | Share links on / off, default and maximum lifetime, require an access code, largest folder |
 | **Activity** | The audit log |
 
 Settings that change who can reach what (root folder, network, sign-in rules) ask for your password or a passkey again if you have not confirmed it in the last ten minutes.
@@ -166,7 +166,7 @@ Linuxplorer can read and change every file under its root folder, so treat acces
 - **Paths**: every path is resolved and checked against the root on each request. Links are followed only when their target stays inside the root. Keys and credentials (`.ssh`, `.env`, `.git`, `.aws`, `id_*`…), the app's own state and system folders are never listed, read or written.
 - **Your files are shown, never run**: previews are served with a sandboxing Content-Security-Policy; scripts and stylesheets are sent as plain text; downloads as attachments.
 - **Uploads and archives**: names are validated, sizes limited before the body is read, extraction refuses path traversal, links and oversized archives.
-- **Share links**: 256-bit tokens stored as hashes, mandatory expiry, optional password with lock-out; a visitor sees paths relative to the share only.
+- **Share links**: 256-bit tokens stored as hashes, mandatory expiry (at most 7 days), optional download limit and access code with lock-out. One link serves one fixed file or one zip packed at sharing time; `.env`, private keys and `.git` are left out. Opening the link only shows a page, so link-preview bots neither get the file nor use up a download.
 - **Responsiveness**: file work runs in bounded thread pools and big jobs in separate, time-limited processes, so one slow operation cannot freeze the app.
 - **First run**: until an account exists, only the setup page answers, and it needs a code that is shown only on the server.
 

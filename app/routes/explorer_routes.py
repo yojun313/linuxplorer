@@ -587,9 +587,9 @@ async def view(request: Request):
                 "thumbnails": config.get("thumbnails_enabled"),
                 "uploadMaxMb": config.get("upload_max_mb"),
                 "editMaxMb": config.get("text_edit_max_mb"),
-                "shareDefaultHours": config.get("share_default_hours"),
-                "shareMaxHours": config.get("share_max_hours"),
-                "shareRequirePassword": config.get("share_require_password"),
+                "shareDefaultMinutes": config.get("share_default_minutes"),
+                "shareMaxMinutes": config.get("share_max_minutes"),
+                "shareRequireCode": config.get("share_require_code"),
                 "prefs": prefs.load(),
             }
         },

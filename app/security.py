@@ -8,6 +8,7 @@ a file name or a file's contents) is narrowed here, in one place, before any rou
 
 import hmac
 import logging
+import re
 import secrets
 import threading
 import time
@@ -28,6 +29,7 @@ logger = logging.getLogger("linuxplorer.security")
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
 CSRF_COOKIE = "lp_csrf"
+SHARE_DOWNLOAD = re.compile(r"^/s/[A-Za-z0-9_-]{43}$")
 LANG_COOKIE = "lp_lang"
 
 # Every script, style and font is served by this app: no CDN, no inline script, no eval.
@@ -177,8 +179,11 @@ class SecurityMiddleware:
                     await reject(403, "다른 사이트의 요청은 허용하지 않습니다.")
                     return
                 supplied = headers.get("x-csrf-token", "")
-                if not csrf_cookie or not hmac.compare_digest(
-                    supplied.encode(), csrf_cookie.encode()
+                # A share link's download button is a plain form on a page without a session:
+                # the link token is the whole credential, so only the same-origin check applies.
+                if not SHARE_DOWNLOAD.match(path) and (
+                    not csrf_cookie
+                    or not hmac.compare_digest(supplied.encode(), csrf_cookie.encode())
                 ):
                     await reject(
                         403, "요청을 확인할 수 없습니다. 페이지를 새로고침하세요."

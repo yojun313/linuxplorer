@@ -173,7 +173,7 @@ def status(request: Request, https: bool = False, user: str = Depends(require_us
             "host": os.getenv("LINUXPLORER_BOUND_HOST", ""),
             "port": os.getenv("LINUXPLORER_BOUND_PORT", ""),
         },
-        "shares": len(share_service.listing()),
+        "shares": len(share_service.active()),
         "checks": _checks(https),
         "https": https,
         "request_host": request.headers.get("host") or "",

@@ -68,9 +68,10 @@ SETTINGS: dict[str, Setting] = {
     "extract_max_entries": Setting("int", 10000, "limits", 100, 1000000),
     # sharing
     "sharing_enabled": Setting("bool", True, "sharing", elevated=True),
-    "share_default_hours": Setting("int", 24, "sharing", 1, 8760),
-    "share_max_hours": Setting("int", 720, "sharing", 1, 87600),
-    "share_require_password": Setting("bool", False, "sharing", elevated=True),
+    "share_default_minutes": Setting("int", 15, "sharing", 1, 10080),
+    "share_max_minutes": Setting("int", 10080, "sharing", 1, 10080),
+    "share_require_code": Setting("bool", False, "sharing", elevated=True),
+    "share_zip_max_mb": Setting("int", 4096, "sharing", 1, 1048576),
     # display
     "language": Setting("choice", "auto", "display", choices=("auto", "ko", "en")),
 }

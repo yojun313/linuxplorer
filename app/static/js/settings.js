@@ -28,9 +28,10 @@
     extract_max_mb: ['압축 풀기 최대 용량 (MB)', '풀었을 때의 전체 크기 기준입니다 (압축 폭탄 방지).'],
     extract_max_entries: ['압축 풀기 최대 항목 수', ''],
     sharing_enabled: ['공유 링크 사용', '끄면 새 링크를 만들 수 없고 기존 링크도 모두 열리지 않습니다.'],
-    share_default_hours: ['기본 유효 기간 (시간)', ''],
-    share_max_hours: ['최대 유효 기간 (시간)', ''],
-    share_require_password: ['공유 링크에 비밀번호 필수', ''],
+    share_default_minutes: ['기본으로 고를 시간 (분)', '링크를 만들 때 처음 선택되어 있는 받을 수 있는 시간입니다.'],
+    share_max_minutes: ['받을 수 있는 최대 시간 (분)', '최대 10080분(7일)입니다.'],
+    share_require_code: ['모든 링크에 접근 코드 필수', '켜면 링크와 따로 전달하는 접근 코드가 항상 만들어집니다.'],
+    share_zip_max_mb: ['공유할 폴더 최대 크기 (MB)', '폴더는 공유할 때 zip으로 묶어 서버에 보관합니다. 압축 전 크기 기준입니다.'],
     language: ['서버 기본 언어', '언어를 직접 고르지 않은 브라우저에 적용됩니다.'],
   };
   const CHOICES = {
@@ -41,7 +42,7 @@
     ['files', 'folder', '파일'], ['display', 'palette', '화면'], ['security', 'shield', '로그인 · 보안'], ['network', 'globe', '네트워크'],
     ['limits', 'gauge', '제한'], ['sharing', 'share', '공유'], ['activity', 'activity', '활동 기록'], ['about', 'info', '정보'],
   ];
-  const RELOAD_KEYS = ['root_dir', 'read_only', 'trash_enabled', 'thumbnails_enabled', 'sharing_enabled', 'upload_max_mb', 'text_edit_max_mb', 'share_default_hours', 'share_max_hours', 'share_require_password', 'blocked_names'];
+  const RELOAD_KEYS = ['root_dir', 'read_only', 'trash_enabled', 'thumbnails_enabled', 'sharing_enabled', 'upload_max_mb', 'text_edit_max_mb', 'share_default_minutes', 'share_max_minutes', 'share_require_code', 'blocked_names'];
 
   let D = null; // { handle, pane, values, schema, section, status }
 
@@ -117,9 +118,9 @@
   const paneFiles = () => { D.pane.innerHTML = section('폴더와 파일', ['root_dir', 'read_only', 'blocked_names']) + section('휴지통과 미리보기', ['trash_enabled', 'trash_retention_days', 'thumbnails_enabled']); };
   const paneLimits = () => { D.pane.innerHTML = section('업로드와 편집', ['upload_max_mb', 'text_edit_max_mb', 'text_preview_kb']) + section('큰 작업', ['job_timeout_seconds', 'job_concurrency', 'extract_max_mb', 'extract_max_entries']); };
   const paneSharing = () => {
-    D.pane.innerHTML = section('공유 링크', ['sharing_enabled', 'share_require_password', 'share_default_hours', 'share_max_hours'],
-      `<p class="set-lead">${esc(t('공유 링크는 로그인 없이 열 수 있는 읽기 전용 주소입니다. 항상 만료 시간이 있고, 공유한 파일이나 폴더 밖은 볼 수 없습니다.'))}</p>`)
-      + `<div class="set-card"><div><strong>${esc(t('만든 링크 관리'))}</strong><p class="field-hint">${esc(t('열린 횟수를 보고, 필요 없는 링크를 삭제합니다.'))}</p></div><button class="btn" data-do="shares">${icon('share')}<span>${esc(t('공유 링크 보기'))}</span></button></div>`;
+    D.pane.innerHTML = section('공유 링크', ['sharing_enabled', 'share_require_code', 'share_default_minutes', 'share_max_minutes', 'share_zip_max_mb'],
+      `<p class="set-lead">${esc(t('공유 링크는 로그인 없이 파일 하나나 폴더 하나(zip)를 내려받을 수 있는 주소입니다. 항상 만료 시간이 있고, 공유한 것 말고는 아무것도 볼 수 없습니다.'))}</p>`)
+      + `<div class="set-card"><div><strong>${esc(t('만든 링크 관리'))}</strong><p class="field-hint">${esc(t('남은 시간과 받은 횟수를 보고, 필요 없는 링크를 끊습니다.'))}</p></div><button class="btn" data-do="shares">${icon('share')}<span>${esc(t('공유 링크 보기'))}</span></button></div>`;
   };
 
   // ── display (this browser + synced preferences) ───────────────────────────
@@ -328,7 +329,7 @@
     'login.ok': '로그인', 'login.failed': '로그인 실패', logout: '로그아웃', 'setup.done': '처음 설정 완료', 'setup.refused': '설정 코드 틀림', 'reauth.failed': '본인 확인 실패',
     'password.changed': '비밀번호 변경', 'totp.enabled': '2단계 인증 켬', 'totp.disabled': '2단계 인증 끔', 'totp.disable_refused': '2단계 인증 끄기 거부', 'totp.recovery_regenerated': '복구 코드 새로 발급',
     'passkey.added': '패스키 추가', 'passkey.removed': '패스키 삭제', 'session.revoked': '기기 로그아웃', 'session.revoked_others': '다른 기기 모두 로그아웃',
-    'settings.changed': '설정 변경', 'share.created': '공유 링크 생성', 'share.revoked': '공유 링크 삭제', 'share.revoked_all': '공유 링크 모두 삭제', 'share.unlock_failed': '공유 비밀번호 틀림', 'server.restart': '서버 재시작',
+    'settings.changed': '설정 변경', 'share.created': '공유 링크 생성', 'share.revoked': '공유 링크 끊음', 'share.revoked_all': '공유 링크 모두 끊음', 'share.downloaded': '공유 링크로 받아 감', 'share.code_locked': '공유 접근 코드 여러 번 틀림 (15분 잠금)', 'server.restart': '서버 재시작',
   };
   async function paneActivity() {
     D.pane.innerHTML = '<div class="vw-wait"><span class="spinner"></span></div>';

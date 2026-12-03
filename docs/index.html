@@ -139,7 +139,7 @@
       <div class="card"><span class="ico"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><h3>Browse fast</h3><p>Folder tree, typed paths, list and thumbnail grid, favorites, recent files. Image folders use cached thumbnails, so thousands of photos open quickly.</p></div>
       <div class="card"><span class="ico"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg></span><h3>View and edit</h3><p>Images with slideshow, video and audio with seeking, PDF, and a text editor that saves with Ctrl+S and warns when the file changed underneath you.</p></div>
       <div class="card"><span class="ico"><svg viewBox="0 0 24 24"><path d="M12 15.500V4M7.5 8.500L12 4l4.5 4.500M4 15.500V19a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3.5"/></svg></span><h3>Move things around</h3><p>Drag files or whole folders in to upload. Download a selection as a zip. Rename, copy, cut, paste, drag to move, compress, extract.</p></div>
-      <div class="card"><span class="ico"><svg viewBox="0 0 24 24"><circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="M8.2 10.800l7.6-4.100M8.2 13.200l7.6 4.1"/></svg></span><h3>Share links</h3><p>Send a read-only link to a file or a folder. It always expires, can carry a password, and shows nothing outside what you shared.</p></div>
+      <div class="card"><span class="ico"><svg viewBox="0 0 24 24"><circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="M8.2 10.800l7.6-4.100M8.2 13.200l7.6 4.1"/></svg></span><h3>Share links</h3><p>Send a download link to one file or one folder (as a zip). It always expires, can be limited to a number of downloads, can require an access code, and shows nothing but what you shared.</p></div>
       <div class="card"><span class="ico"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.500h6V7M6 7l1 13h10l1-13M10 11v5.500M14 11v5.5"/></svg></span><h3>Trash, not regret</h3><p>Deleted items go to a trash you can restore from. Old entries are cleared after the period you choose.</p></div>
       <div class="card"><span class="ico"><svg viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg></span><h3>Settings in the browser</h3><p>No config file. The folder it shows, the port, limits, sharing rules and sign-in policy are all changed in Settings and applied at once.</p></div>
     </div>
@@ -199,15 +199,16 @@
   <div class="wrap split">
     <div>
       <h2>Share without making accounts</h2>
-      <p class="sub" style="margin-bottom:0">Right-click a file or folder, pick how long the link lives, optionally add a password.</p>
+      <p class="sub" style="margin-bottom:0">Right-click a file or folder, pick how long the link lives and how many times it can be used, optionally require an access code.</p>
       <ul>
-        <li><span><b>Read-only.</b> Visitors can look and download, nothing else.</span></li>
-        <li><span><b>Always expires.</b> From one hour to the maximum you set.</span></li>
+        <li><span><b>Download only.</b> One link, one file or one folder as a zip. Nothing else is visible.</span></li>
+        <li><span><b>Always expires.</b> From five minutes to seven days, with an optional download limit.</span></li>
+        <li><span><b>Access code.</b> A second secret you send separately; without it not even the file name is shown.</span></li>
         <li><span><b>Revocable.</b> One click removes a link; turning sharing off kills all of them.</span></li>
         <li><span><b>Not recoverable from disk.</b> The server stores only a hash of each link.</span></li>
       </ul>
     </div>
-    <div class="frame"><img src="assets/screens/desktop-shared-page.png" alt="A shared folder as a visitor sees it" width="1800" height="1140" loading="lazy"></div>
+    <div class="frame"><img src="assets/screens/desktop-shared-page.png" alt="The download page a visitor sees" width="1800" height="1140" loading="lazy"></div>
   </div>
 </section>
 
@@ -240,7 +241,7 @@ curl -fsSL https://raw.githubusercontent.com/yojun313/linuxplorer/main/install.s
     <details><summary>Which files can it reach?</summary><p>Only what is under the root folder you choose, with the permissions of the user running it. Sensitive names (<code class="i">.ssh</code>, <code class="i">.env</code>, <code class="i">.git</code>, keys), its own state and system folders are blocked even inside the root, and you can add more names to hide.</p></details>
     <details><summary>I lost my password or my phone.</summary><p>On the server: <code class="i">./linuxplorer reset-password</code> sets a new password, <code class="i">./linuxplorer reset-2fa</code> turns two-factor off and removes passkeys. Both need shell access to the server, which is the point.</p></details>
     <details><summary>Does it need a database, Node.js or Docker?</summary><p>No. It is one Python process. State is a few JSON files in a private folder. Scripts and styles are plain files with no build step and no CDN.</p></details>
-    <details><summary>Can several people use it?</summary><p>It has one administrator account. For other people, use share links: read-only, expiring, optionally password-protected.</p></details>
+    <details><summary>Can several people use it?</summary><p>It has one administrator account. For other people, use share links: download-only, expiring, optionally protected by an access code.</p></details>
     <details><summary>Which languages does it speak?</summary><p>English and Korean. It follows the browser, and you can switch in Settings or on the sign-in page.</p></details>
   </div>
 </section>

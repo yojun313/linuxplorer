@@ -34,6 +34,7 @@ logger = logging.getLogger("linuxplorer")
 auth_service.ensure_state()
 
 from app.routes import auth_routes, explorer_routes, settings_routes, share_routes
+from app.services import share_service
 from app.services.settings_service import configured_root, root_context
 
 
@@ -55,6 +56,7 @@ async def _housekeeping():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     task = asyncio.create_task(_housekeeping())
+    share_task = asyncio.create_task(share_service.cleanup_loop())
     code = auth_service.setup_code()
     if code:
         logger.warning(
@@ -63,6 +65,7 @@ async def lifespan(app: FastAPI):
         )
     yield
     task.cancel()
+    share_task.cancel()
     auth_service.sessions.flush()
 
 

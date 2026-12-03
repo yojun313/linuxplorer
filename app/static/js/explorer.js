@@ -456,28 +456,88 @@
     LP.buttons(handle, [{ label: t('경로 복사'), icon: 'link', onClick: () => LP.copyText(item.path, t('경로를 복사했습니다.')) }, { label: t('닫기'), kind: 'primary', onClick: () => handle.close() }]);
   }
 
+  // Share link: one file or folder can be downloaded without signing in for a set time.
+  // The link (and the access code) is shown only once, when created.
+  const SHARE_TIMES = () => [[5, t('5분')], [15, t('15분')], [30, t('30분')], [60, t('1시간')], [180, t('3시간')], [720, t('12시간')], [1440, t('1일')], [4320, t('3일')], [10080, t('7일')]];
   function shareDialog(item) {
-    const max = boot.shareMaxHours;
-    const options = [[1, t('1시간')], [24, t('1일')], [72, t('3일')], [168, t('7일')], [720, t('30일')]].filter(([h]) => h <= max).map(([value, label]) => ({ value, label }));
+    const times = SHARE_TIMES().filter(([m]) => m <= boot.shareMaxMinutes);
+    if (!times.length) times.push([boot.shareMaxMinutes, t('{minutes}분', { minutes: boot.shareMaxMinutes })]);
+    const preset = times.some(([m]) => m === boot.shareDefaultMinutes) ? boot.shareDefaultMinutes : times[Math.min(1, times.length - 1)][0];
+    const counts = [[0, t('제한 없음')], [1, t('1번만')], [3, t('3번')], [10, t('10번')]];
+    const opts = (list) => list.map(([value, label]) => ({ value, label }));
     form({
-      title: t('공유 링크 만들기'),
-      subtitle: t("'{name}'을(를) 로그인 없이 볼 수 있는 읽기 전용 링크를 만듭니다.", { name: item.name }),
+      title: t('공유 링크 만들기'), subtitle: relPath(item.path) || item.name,
       fields: [
-        { name: 'hours', label: t('유효 기간'), type: 'select', options, value: options.some((o) => o.value === boot.shareDefaultHours) ? boot.shareDefaultHours : options[0].value },
-        { name: 'password', label: boot.shareRequirePassword ? t('비밀번호 (필수, 6자 이상)') : t('비밀번호 (선택, 6자 이상)'), type: 'password', required: boot.shareRequirePassword, maxlength: 128, autocomplete: 'new-password', hint: t('비밀번호는 링크와 다른 경로로 전달하세요.') },
+        { name: 'minutes', label: t('받을 수 있는 시간'), type: 'select', options: opts(times), value: Math.min(preset, boot.shareMaxMinutes) },
+        { name: 'count', label: t('받을 수 있는 횟수'), type: 'select', options: opts(counts), value: 0 },
+        ...(item.is_dir ? [{ name: 'skip_ignored', type: 'checkbox', label: t('.gitignore 항목 빼기 (node_modules · .venv 등)') }] : []),
+        ...(boot.shareRequireCode ? [] : [{ name: 'require_code', type: 'checkbox', label: t('접근 코드도 있어야 받을 수 있게 (링크와 따로 전달할 코드를 만듭니다)') }]),
       ],
       submitLabel: t('링크 만들기'),
-      note: item.is_dir ? t('폴더를 공유하면 그 안의 모든 파일과 하위 폴더를 볼 수 있습니다.') : '',
-      onSubmit: (values) => api('/api/shares', { method: 'POST', body: { path: item.path, hours: Number(values.hours), password: values.password || '' } }),
-    }).then((share) => {
-      if (!share || !share.token) return;
-      const url = `${location.origin}/s/${share.token}`;
-      const handle = LP.dialog({ title: t('공유 링크가 만들어졌습니다'), subtitle: t('이 주소는 지금만 볼 수 있습니다. 서버에는 주소의 해시만 저장됩니다.'),
-        body: `<div class="copy-box"><input class="input" readonly value="${esc(url)}"><button class="btn primary" data-copy>${icon('copy')}<span>${esc(t('복사'))}</span></button></div><p class="field-hint">${esc(fmtLeft(share.expires))}${share.password ? ' · ' + esc(t('비밀번호 보호')) : ''}</p>` });
-      $('[data-copy]', handle.body).addEventListener('click', () => LP.copyText(url, t('링크를 복사했습니다.')));
-      $('input', handle.body).addEventListener('focus', (event) => event.target.select());
-      LP.buttons(handle, [{ label: t('닫기'), onClick: () => handle.close() }]);
+      note: item.is_dir
+        ? t('링크를 받은 사람은 로그인 없이 이 폴더 하나만 zip으로 받을 수 있습니다. 다른 파일이나 폴더는 볼 수 없고, 시간이 지나면 링크가 사라집니다. 지금 내용을 묶어 두므로 나중에 바뀐 내용은 들어가지 않습니다. .env · 개인 키 · .git은 제외됩니다.')
+        : t('링크를 받은 사람은 로그인 없이 이 파일 하나만 받을 수 있습니다. 다른 파일이나 폴더는 볼 수 없고, 시간이 지나면 링크가 사라집니다.'),
+      onSubmit: (values) => api('/api/share', { method: 'POST', body: { path: item.path, minutes: Number(values.minutes) || 15, max_downloads: Number(values.count) || 0, skip_ignored: !!values.skip_ignored, require_code: !!values.require_code } }),
+    }).then((result) => {
+      if (!result || !result.state) return;
+      if (result.state === 'done') shareResult(result); else waitShare(item, result.job);
     });
+  }
+  async function waitShare(item, jobId) {
+    const jobUrl = '/api/share/job/' + encodeURIComponent(jobId);
+    let cancelled = false;
+    const cancel = () => { if (cancelled) return; cancelled = true; api(jobUrl, { method: 'DELETE', body: {} }).catch(() => {}); };
+    const handle = LP.dialog({ title: t('공유 준비 중 (압축)'), subtitle: item.name, onClose: cancel,
+      body: `<div class="share-prog"><div class="meter"><span></span></div><p>${esc(t('파일 찾는 중…'))}</p></div>` });
+    LP.buttons(handle, [{ label: t('취소'), onClick: () => handle.close() }]);
+    const bar = $('.meter span', handle.body), text = $('.share-prog p', handle.body);
+    const num = (n) => Number(n || 0).toLocaleString(LP.lang);
+    for (;;) {
+      await new Promise((resolve) => { setTimeout(resolve, 500); });
+      let job;
+      try { job = await api(jobUrl); } catch (error) { const was = cancelled; cancelled = true; handle.close(); if (!was) fail(error); return; }
+      if (job.state === 'running') {
+        if (job.stage !== 'zip') text.textContent = t('파일 찾는 중… {count}개', { count: num(job.files) });
+        else {
+          const ratio = job.total_bytes ? job.done_bytes / job.total_bytes : (job.files_total ? job.files / job.files_total : 0);
+          bar.style.width = Math.floor(ratio * 100) + '%';
+          text.textContent = t('{pct}% · {done} / {total} · 파일 {files} / {filesTotal}', { pct: Math.floor(ratio * 100), done: fmtSize(job.done_bytes || 0), total: fmtSize(job.total_bytes || 0), files: num(job.files), filesTotal: num(job.files_total) });
+        }
+        continue;
+      }
+      const wasCancelled = cancelled;
+      cancelled = true; // closing the dialog below must not send a cancel
+      handle.close();
+      if (job.state === 'error') { toast(wasCancelled ? t('공유를 취소했습니다.') : job.error, wasCancelled ? 'info' : 'error'); return; }
+      shareResult(job);
+      return;
+    }
+  }
+  const shareWhen = (epoch) => new Date(epoch * 1000).toLocaleString(LP.lang, { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  function shareLeft(share) {
+    const minutes = Math.max(0, Math.ceil((share.expires * 1000 - Date.now()) / 60000));
+    const time = minutes >= 1440 ? t('{days}일 {hours}시간', { days: Math.floor(minutes / 1440), hours: Math.floor((minutes % 1440) / 60) })
+      : minutes >= 60 ? t('{hours}시간 {minutes}분', { hours: Math.floor(minutes / 60), minutes: minutes % 60 }) : t('{minutes}분', { minutes });
+    const count = share.max_downloads ? t('{count}/{max}번 받음', { count: share.downloads, max: share.max_downloads }) : t('{count}번 받음', { count: share.downloads });
+    return t('{time} 남음 · {count}', { time, count });
+  }
+  function shareResult({ url, code, share }) {
+    const link = location.origin + url;
+    const handle = LP.dialog({ title: t('공유 링크를 만들었습니다'), subtitle: `${share.name} · ${fmtSize(share.size)}`,
+      body: `${code ? `<div class="share-code-box"><small>${esc(t('접근 코드 (링크와 따로 전달하세요)'))}</small><div><code>${esc(code)}</code><button class="btn small" data-copy-code>${icon('copy')}<span>${esc(t('코드 복사'))}</span></button></div></div>` : ''}
+        <div class="copy-box"><input class="input" readonly value="${esc(link)}" aria-label="${esc(t('공유 링크'))}" spellcheck="false"><button class="btn primary" data-copy>${icon('copy')}<span>${esc(t('복사'))}</span></button>${navigator.share ? `<button class="btn" data-send>${icon('share')}<span>${esc(t('보내기'))}</span></button>` : ''}</div>
+        <p class="field-hint">${esc(share.max_downloads ? t('{when}까지 받을 수 있습니다 · {count}번만', { when: shareWhen(share.expires), count: share.max_downloads }) : t('{when}까지 받을 수 있습니다 · 횟수 제한 없음', { when: shareWhen(share.expires) }))}</p>
+        <p class="field-hint">${esc(code
+          ? t('링크와 코드는 지금만 표시됩니다. 링크만으로는 받을 수 없고 코드가 꼭 있어야 합니다. 코드는 링크와 다른 방법(직접 말하기 · 다른 메신저)으로 받을 사람에게만 전달하세요.')
+          : t('링크는 지금만 표시됩니다. 링크를 아는 사람은 누구나 받을 수 있으니 받을 사람에게만 보내세요.'))} ${esc(t('왼쪽 메뉴의 공유 링크에서 언제든 끊을 수 있습니다.'))}</p>` });
+    const input = $('input', handle.body);
+    input.addEventListener('focus', () => input.select());
+    $('[data-copy]', handle.body).addEventListener('click', () => LP.copyText(link, t('링크를 복사했습니다.')));
+    if (code) $('[data-copy-code]', handle.body).addEventListener('click', () => LP.copyText(code, t('접근 코드를 복사했습니다.')));
+    const send = $('[data-send]', handle.body);
+    if (send) send.addEventListener('click', () => navigator.share({ title: share.name, url: link }).catch(() => {}));
+    LP.buttons(handle, [{ label: t('닫기'), kind: 'primary', onClick: () => handle.close() }]);
+    if (S.mode === 'shares') refresh();
   }
 
   // ── toolbar and global actions ────────────────────────────────────────────
@@ -850,11 +910,11 @@
     if (token !== S.token) return;
     S.loading = false; S.items = data.shares; S.total = data.shares.length;
     itemsEl.className = 'items list plain';
-    itemsEl.innerHTML = data.shares.length ? `<div class="plain-head"><span>${esc(t('링크 주소는 만들 때만 표시됩니다. 잃어버렸다면 삭제하고 새로 만드세요.'))}</span><button class="btn danger small" data-share="all">${icon('trash')}<span>${esc(t('모두 삭제'))}</span></button></div>` + data.shares.map((s, i) => `
-      <div class="row plain ft-${s.is_dir ? 'folder' : 'file'} ${s.expired ? 'dim' : ''}" data-i="${i}"><div class="c-name"><span class="ficon">${icon(s.is_dir ? 'folder' : 'file')}</span><span class="row-text"><span class="row-name">${esc(s.name)}</span><span class="row-sub">${esc(relPath(s.path))}</span></span></div>
-      <div class="c-date">${esc(s.expired ? t('만료됨') : fmtLeft(s.expires))}</div><div class="c-size">${s.password ? icon('lock') : ''} ${esc(t('{n}회 열림', { n: s.views }))}</div>
-      <div class="c-acts"><button class="btn small" data-share="open">${icon('folder')}<span>${esc(t('위치 열기'))}</span></button><button class="ibtn danger" data-share="revoke" aria-label="${esc(t('삭제'))}" title="${esc(t('삭제'))}">${icon('trash')}</button></div></div>`).join('')
-      : emptyState('share', t('공유 링크가 없습니다.'), `<p class="empty-hint">${esc(t('파일이나 폴더를 우클릭해서 공유 링크를 만들 수 있습니다.'))}</p>`);
+    itemsEl.innerHTML = data.shares.length ? `<div class="plain-head"><span>${esc(t('{count}개 · 시간이 지나면 저절로 사라집니다. 링크 주소는 만들 때만 표시됩니다.', { count: data.shares.length }))}</span><button class="btn danger small" data-share="all">${icon('trash')}<span>${esc(t('모두 끊기'))}</span></button></div>` + data.shares.map((s, i) => `
+      <div class="row plain share-row ft-${s.kind === 'dir' ? 'archive' : 'file'}" data-i="${i}"><div class="c-name"><span class="ficon">${icon(s.kind === 'dir' ? 'archive' : 'file')}</span><span class="row-text"><span class="row-name">${esc(s.name)}${s.has_code ? `<i class="tag">${icon('key')}${esc(t('코드'))}</i>` : ''}</span><span class="row-sub">${esc(relPath(s.path))}</span></span></div>
+      <div class="c-date">${esc(shareLeft(s))}</div><div class="c-size">${esc(fmtSize(s.size))}</div>
+      <div class="c-acts"><button class="btn small" data-share="open">${icon('folder')}<span>${esc(t('위치 열기'))}</span></button><button class="btn danger small" data-share="revoke">${icon('x')}<span>${esc(t('끊기'))}</span></button></div></div>`).join('')
+      : emptyState('share', t('공유 중인 링크가 없습니다.'), `<p class="empty-hint">${esc(t('파일이나 폴더를 우클릭해서 공유 링크를 만들 수 있습니다.'))}</p>`);
     renderChrome();
   }
   itemsEl.addEventListener('click', async (event) => {
@@ -862,12 +922,12 @@
     if (!button || S.mode !== 'shares') return;
     const share = S.items[indexOf(button)];
     try {
-      if (button.dataset.share === 'open') { navigate(share.is_dir ? share.path : dirName(share.path)); return; }
+      if (button.dataset.share === 'open') { navigate(share.kind === 'dir' ? share.path : dirName(share.path)); return; }
       if (button.dataset.share === 'all') {
-        if (!(await confirm({ title: t('모든 공유 링크 삭제'), message: t('모든 공유 링크를 삭제할까요? 이미 보낸 링크도 더 이상 열리지 않습니다.'), okLabel: t('삭제'), danger: true }))) return;
+        if (!(await confirm({ title: t('모든 공유 링크 끊기'), message: t('모든 공유 링크를 끊을까요? 이미 보낸 링크로도 더 이상 받을 수 없습니다.'), okLabel: t('모두 끊기'), danger: true }))) return;
         await api('/api/shares', { method: 'DELETE', body: {} });
       } else await api('/api/shares/' + share.id, { method: 'DELETE', body: {} });
-      toast(t('공유 링크를 삭제했습니다.'), 'success');
+      toast(t('링크를 끊었습니다. 이제 받을 수 없습니다.'), 'success');
       refresh();
     } catch (error) { fail(error); }
   });
