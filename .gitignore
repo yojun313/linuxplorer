@@ -219,3 +219,6 @@ __marimo__/
 
 # Private runtime settings and session keys
 .state/
+
+# A separate project checked out next to the code by mistake: never part of this repository
+/vllm-manager/
