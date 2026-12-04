@@ -72,6 +72,10 @@ SETTINGS: dict[str, Setting] = {
     "share_max_minutes": Setting("int", 10080, "sharing", 1, 10080),
     "share_require_code": Setting("bool", False, "sharing", elevated=True),
     "share_zip_max_mb": Setting("int", 4096, "sharing", 1, 1048576),
+    # updates: fetch Linuxplorer's own repository and move to new versions (app/services/self_update.py).
+    # It runs whatever is pushed there, so turning it on asks for the password again.
+    "auto_update": Setting("bool", False, "updates", elevated=True),
+    "auto_update_hours": Setting("int", 1, "updates", 1, 168),
     # display
     "language": Setting("choice", "auto", "display", choices=("auto", "ko", "en")),
 }

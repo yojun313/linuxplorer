@@ -282,10 +282,19 @@ def totp_status() -> dict:
     }
 
 
+def passkey_prompt() -> bool:
+    """Ask after sign-in whether to add a passkey: none yet, and not told to stop asking."""
+    from app.services import passkeys
+
+    return not account().get("passkey_dismissed") and not passkeys.any_registered()
+
+
 def totp_dismiss() -> None:
+    """Do not ask again after sign-in about two-factor codes or a passkey (both stay in Settings)."""
     with _auth.lock:
         data = dict(account())
         data["totp_dismissed"] = True
+        data["passkey_dismissed"] = True
         _auth.save(data)
 
 

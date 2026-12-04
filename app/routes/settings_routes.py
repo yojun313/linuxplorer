@@ -180,6 +180,28 @@ def status(request: Request, https: bool = False, user: str = Depends(require_us
     }
 
 
+# ── Self update ───────────────────────────────────────────────────────────────
+
+
+@router.get("/update", dependencies=[Depends(require_user)])
+async def update_status():
+    from app.services import self_update
+
+    return await asyncio.to_thread(self_update.status)
+
+
+@router.post("/update/check")
+async def update_check(request: Request, user: str = Depends(require_elevated)):
+    """Check for a new version now and move to it (the server restarts itself afterwards)."""
+    from app.services import self_update
+
+    audit.record("server.update", request)
+    try:
+        return await asyncio.to_thread(self_update.check_now)
+    except self_update.UpdateError as error:
+        raise HTTPException(409, str(error)) from error
+
+
 @router.post("/restart")
 async def restart(request: Request, user: str = Depends(require_elevated)):
     """Restart the server process in place (same PID), so a new bind address or port takes effect.

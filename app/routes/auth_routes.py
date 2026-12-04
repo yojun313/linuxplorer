@@ -174,6 +174,7 @@ async def me(request: Request, user: str = Depends(require_user)):
         "elevated": auth.is_elevated(request),
         "totp": auth.totp_status(),
         "passkeys": len(passkeys.public_list()),
+        "passkey_prompt": auth.passkey_prompt(),
     }
 
 

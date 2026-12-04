@@ -220,15 +220,16 @@
     </div>
     <div class="steps">
       <div class="step"><h3>Run the installer</h3><p>It installs <a href="https://docs.astral.sh/uv/">uv</a> if needed, downloads Linuxplorer into <code class="i">~/linuxplorer</code> and installs its dependencies.</p></div>
-      <div class="step"><h3>Answer four questions</h3><p>Login name, password (or let it generate one), the folder to browse, and a port. Or finish in the browser with a one-time setup code.</p></div>
-      <div class="step"><h3>Open the address</h3><p>Sign in, then add a passkey or two-factor sign-in in Settings. For access from outside, put it behind HTTPS; Settings shows how.</p></div>
+      <div class="step"><h3>Answer a few questions</h3><p>Login name, password (or let it generate one), the folder to browse, a port, and whether to update automatically. Or finish in the browser with a one-time setup code.</p></div>
+      <div class="step"><h3>Open the address</h3><p>It is registered with PM2 so it keeps running (PM2 is installed into your home folder if it is missing). Sign in, and Linuxplorer offers to add a passkey and two-factor sign-in right away. For access from outside, put it behind HTTPS; Settings shows how.</p></div>
     </div>
 <pre><span class="c"># install</span>
 curl -fsSL https://raw.githubusercontent.com/yojun313/linuxplorer/main/install.sh | sh
 
 <span class="c"># afterwards</span>
 ~/linuxplorer/linuxplorer status            <span class="c"># is it running, and where</span>
-~/linuxplorer/linuxplorer update            <span class="c"># pull the latest version and restart</span>
+~/linuxplorer/linuxplorer update            <span class="c"># pull the latest version now (automatic updates: Settings › About)</span>
+~/linuxplorer/linuxplorer pm2               <span class="c"># keep it running with PM2 (--install: add PM2 if missing)</span>
 ~/linuxplorer/linuxplorer service install   <span class="c"># start at login with systemd (no sudo)</span>
 ~/linuxplorer/linuxplorer reset-password    <span class="c"># lost the password</span></pre>
   </div>

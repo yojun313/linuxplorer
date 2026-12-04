@@ -12,6 +12,8 @@
 #   ./linuxplorer reset-password   set a new password (signs every device out)
 #   ./linuxplorer reset-2fa        turn two-factor off and remove passkeys (lost phone)
 #   ./linuxplorer update           pull the latest version and restart
+#                                  (automatic updates: Settings › About, asked during setup)
+#   ./linuxplorer pm2              keep it running with PM2 (--install: add PM2 to your home folder if missing)
 #   ./linuxplorer service install  start at boot with systemd (no sudo); "service remove" undoes it
 set -euo pipefail
 
@@ -25,7 +27,8 @@ UNIT="$HOME/.config/systemd/user/linuxplorer.service"
 say() { printf '%s\n' "$*"; }
 die() { printf 'linuxplorer: %s\n' "$*" >&2; exit 1; }
 
-command -v uv >/dev/null 2>&1 || export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+# ~/.local/bin: where uv, and the PM2 / Node.js installed by `./linuxplorer pm2 --install`, live
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH" ;; esac
 command -v uv >/dev/null 2>&1 || die "uv is not installed. Run ./install.sh (or see https://docs.astral.sh/uv/)."
 
 py() { uv run --quiet python "$@"; }
@@ -34,8 +37,16 @@ show() { tool --show 2>/dev/null || echo "127.0.0.1 8003 setup"; }
 port() { show | awk '{print $2}'; }
 address() { show | awk '{h=$1; if (h=="0.0.0.0" || h=="::") h="127.0.0.1"; print "http://" h ":" $2}'; }
 managed() { [ -f "$UNIT" ] && systemctl --user is-enabled linuxplorer >/dev/null 2>&1; }
+# "<name> <status>" when PM2 runs this copy (see ./linuxplorer pm2); asked once per command
+PM2_INFO=""; PM2_ASKED=0
+pm2info() {
+  if [ "$PM2_ASKED" = 0 ]; then PM2_ASKED=1; command -v pm2 >/dev/null 2>&1 && PM2_INFO="$(py tools/pm2_setup.py --status 2>/dev/null || true)"; fi
+  [ -n "$PM2_INFO" ]
+}
+pm2name() { printf '%s' "${PM2_INFO% *}"; }
 running() {
   if managed; then systemctl --user is-active linuxplorer >/dev/null 2>&1; return; fi
+  if pm2info; then [ "${PM2_INFO#* }" = "online" ]; return; fi
   [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null
 }
 hint() {
@@ -56,6 +67,7 @@ wait_up() {
 up() {
   if running; then say "Linuxplorer is already running: $(address)"; hint; return; fi
   if managed; then systemctl --user start linuxplorer
+  elif pm2info; then pm2 start "$(pm2name)" >/dev/null; PM2_INFO="$(pm2name) online"
   else
     mkdir -p "$STATE"; chmod 700 "$STATE"
     ( umask 077; nohup uv run --quiet python run.py >>"$LOGFILE" 2>&1 & echo $! >"$PIDFILE" )
@@ -71,6 +83,7 @@ up() {
 }
 down() {
   if managed; then systemctl --user stop linuxplorer; say "Linuxplorer stopped."; return; fi
+  if pm2info; then pm2 stop "$(pm2name)" >/dev/null; PM2_INFO="$(pm2name) stopped"; say "Linuxplorer stopped (PM2 process '$(pm2name)')."; return; fi
   if running; then
     local pid; pid="$(cat "$PIDFILE")"
     kill "$pid" 2>/dev/null || true
@@ -86,10 +99,11 @@ case "${1:-start}" in
   down) down ;;
   restart) down; up ;;
   status)
-    if running; then say "running · $(address)$(managed && echo ' · systemd service')"; hint
+    if running; then say "running · $(address)$(managed && echo ' · systemd service')$(! managed && pm2info && echo " · PM2 process '$(pm2name)'")"; hint
     else say "not running (start it with ./linuxplorer up)"; fi ;;
   logs)
     if managed; then exec journalctl --user -u linuxplorer -f -n 100
+    elif pm2info; then exec pm2 logs "$(pm2name)"
     else [ -f "$LOGFILE" ] || die "no log yet (start it with ./linuxplorer up)"; exec tail -n 100 -f "$LOGFILE"; fi ;;
   setup) shift; tool "$@" ;;
   setup-code) tool --setup-code ;;
@@ -99,10 +113,18 @@ case "${1:-start}" in
     git pull --ff-only
     uv sync
     if running; then down; up; else say "Updated. Start it with ./linuxplorer up"; fi ;;
+  pm2)
+    shift
+    managed && die "it already runs as a systemd service (./linuxplorer service remove first)"
+    if ! pm2info && running; then down; fi   # the background copy holds the port
+    py tools/pm2_setup.py "$@"
+    PM2_ASKED=0
+    if pm2info && wait_up; then say "Running under PM2: $(address)"; hint; fi ;;
   service)
     command -v systemctl >/dev/null 2>&1 || die "systemd is not available here. Use ./linuxplorer up, or PM2: pm2 start ecosystem.config.cjs"
     case "${2:-}" in
       install)
+        pm2info && die "it already runs under PM2 (pm2 delete $(pm2name) first)"
         was_running=0; if running && ! managed; then was_running=1; down; fi
         mkdir -p "$(dirname "$UNIT")"
         cat >"$UNIT" <<UNIT_EOF
@@ -134,6 +156,6 @@ UNIT_EOF
       *) die "use: ./linuxplorer service install | remove" ;;
     esac ;;
   version) py -c "from app.paths import VERSION; print(VERSION)" ;;
-  -h|--help|help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h|--help|help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$1' (try ./linuxplorer help)" ;;
 esac

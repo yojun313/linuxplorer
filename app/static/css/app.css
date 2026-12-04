@@ -450,3 +450,4 @@ body.share-page { justify-content: center; }
   .auth-card { padding: 28px 22px 24px; } .codes { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+.warn-text { color: var(--warn); }

@@ -13,7 +13,6 @@ The password is stored as a PBKDF2 hash in the private state folder, never in pl
 """
 
 import argparse
-import getpass
 import os
 import secrets
 import socket
@@ -22,6 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 os.chdir(ROOT)
 
 try:  # an older install: pick up ROOT_DIR / PORT from .env once
@@ -30,6 +30,8 @@ try:  # an older install: pick up ROOT_DIR / PORT from .env once
     load_dotenv()
 except ImportError:
     pass
+
+import setup_ui as ui
 
 from app import config
 from app.services import auth_service as auth
@@ -72,12 +74,6 @@ def tty():
         return None
 
 
-def ask(stream, question: str, default: str) -> str:
-    sys.stdout.write(f"  {question} [{default}]: ")
-    sys.stdout.flush()
-    return stream.readline().strip() or default
-
-
 def generate_password() -> str:
     """Four random words and a number: easy to type on a phone, about 60 bits."""
     return (
@@ -87,22 +83,21 @@ def generate_password() -> str:
 
 
 def ask_password(username: str) -> tuple[str, bool]:
+    """(password, generated). Enter generates a strong passphrase; a typed one is asked for twice."""
     while True:
-        try:
-            password = getpass.getpass(
-                f"  Password ({auth.MIN_PASSWORD}+ characters, Enter = generate one): "
-            )
-            if not password:
-                return generate_password(), True
-            problem = auth.password_problem(password, username)
-            if problem:
-                print(f"    {problem}")
-                continue
-            if getpass.getpass("  Type it again to confirm: ") != password:
-                print("    The two passwords do not match.")
-                continue
-        except EOFError, KeyboardInterrupt:
-            raise SystemExit("\nSetup cancelled.") from None
+        password = ui.ask_secret(
+            f"Password ({auth.MIN_PASSWORD}+ characters, Enter = generate one)"
+        )
+        if not password:
+            ui.ok("A strong password will be generated and shown at the end.")
+            return generate_password(), True
+        problem = auth.password_problem(password, username)
+        if problem:
+            ui.problem(problem)
+            continue
+        if ui.ask_secret("Type it again to confirm") != password:
+            ui.problem("The two passwords do not match.")
+            continue
         return password, False
 
 
@@ -139,13 +134,15 @@ def reset_password() -> int:
     if not auth.is_setup():
         print("There is no account yet. Run the setup first.")
         return 1
-    print(f"\n  New password for '{auth.username()}'\n")
+    ui.banner("Linuxplorer", f"New password for '{auth.username()}'")
     password, generated = ask_password(auth.username())
     auth.set_password(password)
     signed_out = auth.sessions.revoke_others()
-    print(f"\n  Password changed. {signed_out} device(s) were signed out.")
+    rows = [("Devices", f"{signed_out} signed out", "")]
     if generated:
-        print(f"    Password : {password}\n               ↑ shown only this once.")
+        rows.insert(0, ("Password", password, "secret"))
+        rows.insert(1, ("", "↑ shown only this once.", "dim"))
+    ui.summary("Password changed", rows)
     return 0
 
 
@@ -181,6 +178,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument(
         "--root", default=None, help="the folder to browse (default: your home folder)"
+    )
+    parser.add_argument(
+        "--auto-update",
+        choices=("on", "off"),
+        default=None,
+        help="update Linuxplorer automatically (default: on; change it later in Settings)",
     )
     args = parser.parse_args(argv)
     english()
@@ -218,38 +221,71 @@ def main(argv: list[str] | None = None) -> int:
         free_port(config.get("port")) if first_run else config.get("port")
     )
     root = args.root or config.get("root_dir")
-    print("\n  Linuxplorer setup\n  ─────────────────")
+    env_update = os.environ.get("LINUXPLORER_AUTO_UPDATE", "").strip().lower()
+    auto_update = (
+        args.auto_update == "on"
+        if args.auto_update
+        else env_update not in {"0", "false", "no", "off"}
+    )
+    ui.banner(
+        "Linuxplorer setup",
+        "No account is created here: you finish in the browser."
+        if args.web
+        else "A few questions and your file explorer is ready. Press Enter to accept the value in [brackets]."
+        if stream is not None
+        else "No questions asked: every setting gets its default.",
+    )
     lan = False
     if stream is None:
         user, password, generated = args.user or "admin", generate_password(), True
     else:
-        print("  Press Enter to accept the value in [brackets].\n")
+        total = 6
+        ui.step(1, total, "Login name", "The name you sign in with.")
         while True:
-            user = ask(stream, "Login name", args.user or "admin")
+            user = ui.ask(stream, "Login name", args.user or "admin")
             if auth.USERNAME_RE.fullmatch(user):
                 break
-            print("    Use letters, digits and . _ @ - only.")
+            ui.problem("Use letters, digits and . _ @ - only.")
+        ui.step(
+            2,
+            total,
+            "Password",
+            "Stored as a hash, never in plain text. Typing shows nothing on the screen.",
+        )
         password, generated = ask_password(user)
+        ui.step(
+            3,
+            total,
+            "Folder to browse",
+            "The top folder the explorer shows. Nothing outside it can be opened.",
+        )
         while True:
-            root = os.path.expanduser(ask(stream, "Folder to browse", root))
-            if os.path.isdir(root):
+            answer = os.path.expanduser(ui.ask(stream, "Folder", root))
+            if os.path.isdir(answer):
+                root = answer
                 break
-            print("    That folder does not exist.")
+            ui.problem("That folder does not exist.")
+        ui.step(4, total, "Port", "The port Linuxplorer listens on.")
         while True:
-            answer = ask(stream, "Port", str(port))
+            answer = ui.ask(stream, "Port", str(port))
             if answer.isdigit() and 1024 <= int(answer) <= 65535:
                 port = int(answer)
                 break
-            print("    Use a port number between 1024 and 65535.")
-        lan = (
-            ask(
-                stream,
-                "Open it to other devices on your network, e.g. your phone? (y/N)",
-                "N",
-            )
-            .lower()
-            .startswith("y")
+            ui.problem("Use a port number between 1024 and 65535.")
+        ui.step(
+            5,
+            total,
+            "Network",
+            "Open it to other devices on your network, e.g. your phone? Otherwise only this machine can reach it.",
         )
+        lan = ui.ask_yes_no(stream, "Open to your network", False)
+        ui.step(
+            6,
+            total,
+            "Automatic updates",
+            "Check for a new version every hour and move to it by itself. Change it later in Settings › About.",
+        )
+        auto_update = ui.ask_yes_no(stream, "Update automatically", auto_update)
 
     from app.services.settings_service import validate_root
 
@@ -259,41 +295,58 @@ def main(argv: list[str] | None = None) -> int:
                 "root_dir": validate_root(root),
                 "port": port,
                 "host": "0.0.0.0" if lan else "127.0.0.1",
+                "auto_update": auto_update,
             }
         )
     except Exception as error:  # noqa: BLE001 - shown to the person at the terminal
         raise SystemExit(f"  {getattr(error, 'detail', error)}") from None
 
+    updates = (
+        "automatic (checked every hour)"
+        if auto_update
+        else "manual (./linuxplorer update)"
+    )
     if args.web:
-        print(f"\n  Finish in your browser:  http://127.0.0.1:{port}/setup")
-        print(f"    Setup code : {auth.setup_code()}")
+        ui.summary(
+            "Finish in your browser",
+            [
+                ("Open", f"http://127.0.0.1:{port}/setup", "link"),
+                ("Setup code", str(auth.setup_code()), "secret"),
+                ("Updates", updates, ""),
+            ],
+        )
         return 0
 
     auth.create_account(user, password, enforce_policy=False)
-    print(
-        "\n  Done. Everything is stored in the private state folder (readable only by you).\n"
-    )
-    print(f"    Login name : {user}")
+    rows = [("Login name", user, "")]
     if generated:
-        print(f"    Password   : {password}")
-        print(
-            "                 ↑ shown only this once. Save it in your password manager."
+        rows.append(("Password", password, "secret"))
+        rows.append(
+            ("", "↑ shown only this once. Save it in your password manager.", "dim")
         )
     else:
-        print("    Password   : the one you typed (stored as a hash)")
-    print(f"    Folder     : {config.get('root_dir')}")
-    print(f"    Address    : http://127.0.0.1:{port}")
+        rows.append(("Password", "the one you typed (stored as a hash)", "dim"))
+    rows.append(("Folder", str(config.get("root_dir")), ""))
+    rows.append(("Address", f"http://127.0.0.1:{port}", "link"))
     address = lan_address() if lan else None
     if address:
-        print(f"    On your phone (same Wi-Fi / VPN): http://{address}:{port}")
-        print(
-            "\n  Note: plain http on a network is not encrypted. For access over the internet put Linuxplorer"
+        rows.append(("On your phone", f"http://{address}:{port}", "link"))
+        rows.append(("", "same Wi-Fi / VPN", "dim"))
+    rows.append(("Updates", updates, ""))
+    ui.summary(
+        "Setup complete",
+        rows,
+        "Stored in the private state folder (readable only by you)",
+    )
+    if address:
+        ui.warning(
+            "Plain http on a network is not encrypted",
+            "For access over the internet put Linuxplorer behind HTTPS (Tailscale, Cloudflare Tunnel, "
+            "nginx or Caddy): Settings › Network explains how.",
         )
-        print(
-            "  behind HTTPS (Tailscale, Cloudflare Tunnel, nginx or Caddy): Settings › Network explains how."
-        )
-    print(
-        "\n  After signing in, add two-factor authentication or a passkey: Settings › Sign-in & security.\n"
+    ui.tip(
+        "after your first sign-in Linuxplorer offers to add a passkey and two-factor authentication. "
+        "Both are also in Settings › Sign-in & security."
     )
     return 0
 

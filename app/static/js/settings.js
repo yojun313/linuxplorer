@@ -32,6 +32,8 @@
     share_max_minutes: ['받을 수 있는 최대 시간 (분)', '최대 10080분(7일)입니다.'],
     share_require_code: ['모든 링크에 접근 코드 필수', '켜면 링크와 따로 전달하는 접근 코드가 항상 만들어집니다.'],
     share_zip_max_mb: ['공유할 폴더 최대 크기 (MB)', '폴더는 공유할 때 zip으로 묶어 서버에 보관합니다. 압축 전 크기 기준입니다.'],
+    auto_update: ['자동 업데이트', '정해 둔 주기마다 새 버전을 확인해 자동으로 업데이트하고 다시 시작합니다. 폴더에 커밋하지 않은 변경이 있으면 건드리지 않습니다.'],
+    auto_update_hours: ['확인 주기 (시간)', '새 버전이 있는지 확인하는 간격입니다. 1시간에서 168시간(7일)까지.'],
     language: ['서버 기본 언어', '언어를 직접 고르지 않은 브라우저에 적용됩니다.'],
   };
   const CHOICES = {
@@ -226,17 +228,17 @@
       </div>` + section('로그인 유지와 잠금', ['session_max_hours', 'session_idle_minutes', 'login_max_attempts', 'login_lockout_minutes']);
   }
 
-  function showCodes(codes, title) {
+  function showCodes(codes, title, onDone) {
     const text = codes.join('\n');
     const handle = LP.dialog({ title, subtitle: t('인증 앱을 쓸 수 없을 때 코드 하나로 한 번 로그인할 수 있습니다. 지금만 표시되니 안전한 곳에 보관하세요.'), dismissable: false,
       body: `<div class="codes">${codes.map((c) => `<code>${esc(c)}</code>`).join('')}</div>` });
     LP.buttons(handle, [
       { label: t('복사'), icon: 'copy', onClick: () => LP.copyText(text) },
       { label: t('파일로 저장'), icon: 'download', onClick: () => { const a = el('<a download="linuxplorer-recovery-codes.txt"></a>'); a.href = URL.createObjectURL(new Blob([`Linuxplorer recovery codes\n\n${text}\n`], { type: 'text/plain' })); a.click(); URL.revokeObjectURL(a.href); } },
-      { label: t('보관했습니다'), kind: 'primary', onClick: () => handle.close() },
+      { label: t('보관했습니다'), kind: 'primary', onClick: () => { handle.close(); if (onDone) onDone(); } },
     ]);
   }
-  async function enrollTotp() {
+  async function enrollTotp(onDone) {
     let data;
     try { data = await api('/api/auth/totp/setup', { method: 'POST', body: {} }); } catch (error) { fail(error); return; }
     const handle = LP.dialog({ title: t('2단계 인증 켜기'), subtitle: t('인증 앱(Google Authenticator, 1Password, iOS 암호 앱 등)으로 등록한 뒤, 앱에 표시된 6자리 코드를 입력하세요.'),
@@ -253,7 +255,7 @@
       try {
         const result = await api('/api/auth/totp/enable', { method: 'POST', body: { code: input.value.replace(/\s/g, '') } });
         handle.close();
-        showCodes(result.recovery_codes, t('2단계 인증을 켰습니다 · 복구 코드'));
+        showCodes(result.recovery_codes, t('2단계 인증을 켰습니다 · 복구 코드'), onDone);
         if (D && D.section === 'security') paneSecurity();
       } catch (failure) { if (!failure.silent) { error.textContent = failure.message; error.hidden = false; } $('button', formEl).disabled = false; input.select(); }
     });
@@ -321,6 +323,7 @@
         toast(t('다른 기기 {n}대를 로그아웃했습니다.', { n: result.count }), 'success');
         again();
       } else if (act === 'audit-refresh') paneActivity();
+      else if (act === 'update-now') await updateNow(button);
     } catch (error) { fail(error); }
   }
 
@@ -329,7 +332,7 @@
     'login.ok': '로그인', 'login.failed': '로그인 실패', logout: '로그아웃', 'setup.done': '처음 설정 완료', 'setup.refused': '설정 코드 틀림', 'reauth.failed': '본인 확인 실패',
     'password.changed': '비밀번호 변경', 'totp.enabled': '2단계 인증 켬', 'totp.disabled': '2단계 인증 끔', 'totp.disable_refused': '2단계 인증 끄기 거부', 'totp.recovery_regenerated': '복구 코드 새로 발급',
     'passkey.added': '패스키 추가', 'passkey.removed': '패스키 삭제', 'session.revoked': '기기 로그아웃', 'session.revoked_others': '다른 기기 모두 로그아웃',
-    'settings.changed': '설정 변경', 'share.created': '공유 링크 생성', 'share.revoked': '공유 링크 끊음', 'share.revoked_all': '공유 링크 모두 끊음', 'share.downloaded': '공유 링크로 받아 감', 'share.code_locked': '공유 접근 코드 여러 번 틀림 (15분 잠금)', 'server.restart': '서버 재시작',
+    'settings.changed': '설정 변경', 'share.created': '공유 링크 생성', 'share.revoked': '공유 링크 끊음', 'share.revoked_all': '공유 링크 모두 끊음', 'share.downloaded': '공유 링크로 받아 감', 'share.code_locked': '공유 접근 코드 여러 번 틀림 (15분 잠금)', 'server.restart': '서버 재시작', 'server.update': '업데이트 확인',
   };
   async function paneActivity() {
     D.pane.innerHTML = '<div class="vw-wait"><span class="spinner"></span></div>';
@@ -352,12 +355,56 @@
       const rows = [[t('버전'), 'Linuxplorer ' + s.version], [t('서버'), `${s.hostname} · ${s.platform}`], ['Python', s.python], [t('실행 시간'), up], [t('루트 폴더'), s.root], [t('디스크'), t('{free} 남음 / {total}', { free: fmtSize(s.disk.free), total: fmtSize(s.disk.total) })], [t('공유 링크'), t('{n}개', { n: s.shares })]];
       D.pane.innerHTML = `<div class="set-form"><div class="about-head"><img src="/static/icons/icon.svg" width="56" height="56" alt=""><div><h3>Linuxplorer</h3><p class="set-lead">${esc(t('내 서버의 파일을, 어디서나'))}</p></div></div>
         <dl class="props">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div>
-        <div class="set-form"><h3>${esc(t('업데이트'))}</h3><p class="set-lead">${esc(t('서버에서 아래 명령을 실행하면 최신 버전으로 바뀝니다.'))}</p><pre class="snippet">./linuxplorer update</pre>
+        <div class="set-form"><h3>${esc(t('업데이트'))}</h3>
+          <p class="set-lead">${esc(t('Linuxplorer를 받아 온 저장소를 확인해, 새 버전이 있으면 받아서(필요한 모듈 설치 포함) 서버를 다시 시작합니다. 다시 시작하는 몇 초 동안 접속이 끊깁니다.'))}</p>
+          <div class="set-card"><div><strong id="upVersion">${esc(t('지금 버전'))}</strong><p class="field-hint" id="upInfo">${esc(t('확인하는 중…'))}</p></div><button class="btn" data-do="update-now">${icon('refresh')}<span>${esc(t('지금 확인 · 업데이트'))}</span></button></div></div>`
+        + section('자동 업데이트', ['auto_update', 'auto_update_hours'])
+        + `<div class="set-form"><p class="set-lead">${esc(t('서버에서 아래 명령을 실행해도 최신 버전으로 바뀝니다.'))}</p><pre class="snippet">./linuxplorer update</pre>
         <p class="field-hint"><a href="https://github.com/yojun313/linuxplorer" target="_blank" rel="noopener noreferrer">github.com/yojun313/linuxplorer</a></p></div>`;
+      showUpdate(await api('/api/update'));
     } catch (error) { fail(error); }
   }
 
-  // Once per browser session: offer two-factor when only a password protects the account.
+  // ── updates (in About) ────────────────────────────────────────────────────
+  function showUpdate(u) {
+    const version = $('#upVersion', D && D.pane), info = $('#upInfo', D && D.pane);
+    if (!version || !info) return;
+    const c = u.commit || {};
+    version.textContent = c.commit ? `${t('지금 버전')}: ${c.commit}${c.branch ? ` · ${c.branch}` : ''}${c.date ? ` · ${fmtDate(Date.parse(c.date) / 1000, false)}` : ''}` : t('git으로 받은 설치가 아닙니다');
+    const at = u.checked ? fmtAgo(u.checked) : '';
+    info.textContent = u.restarting ? t('새 버전을 받았습니다. 서버를 다시 시작하는 중입니다…')
+      : !u.checked ? t('아직 확인한 적이 없습니다.')
+        : u.result === 'current' ? t('최신 버전입니다. ({when} 확인)', { when: at })
+          : u.result === 'updated' ? t('{from} → {to} 로 업데이트했습니다. ({when})', { from: u.previous, to: u.current, when: at })
+            : `${u.message || t('확인하지 못했습니다.')} (${at})`;
+    info.classList.toggle('warn-text', u.result === 'failed' || u.result === 'skipped');
+    const button = $('[data-do="update-now"]', D.pane);
+    if (button) button.disabled = !u.supported || u.restarting;
+  }
+  async function updateNow(button) {
+    button.disabled = true;
+    let result;
+    try { result = await api('/api/update/check', { method: 'POST', body: {} }); }
+    finally { button.disabled = false; }
+    if (D && D.section === 'about') showUpdate(result);
+    if (!result.restarting) {
+      if (result.result === 'current') toast(t('이미 최신 버전입니다.'), 'success');
+      else toast(result.message || t('확인하지 못했습니다.'), 'error');
+      return;
+    }
+    const overlay = el(`<div class="overlay"><div class="dialog"><div class="dlg-body center"><span class="spinner big"></span><p class="dlg-text">${esc(t('새 버전을 받았습니다. 서버를 다시 시작하는 중입니다…'))}</p></div></div></div>`);
+    $('#layer').appendChild(overlay);
+    await new Promise((r) => setTimeout(r, 3500));
+    for (let i = 0; i < 60; i += 1) {
+      try { const r = await fetch('/healthz', { cache: 'no-store' }); if (r.ok) break; } catch (_) { /* not up yet */ }
+      await new Promise((r) => setTimeout(r, 750));
+    }
+    try { sessionStorage.setItem('lp_flash', t('새 버전으로 업데이트했습니다.')); sessionStorage.setItem('lp_settings', 'about'); } catch (_) { /* private mode */ }
+    location.reload();
+  }
+
+  // Once per browser session: offer a passkey and two-factor codes, whichever is not set up yet.
+  // After one is done the other is offered again, so both can be set up in one go.
   async function nudge() {
     try {
       if (sessionStorage.getItem('lp_flash')) { toast(sessionStorage.getItem('lp_flash'), 'success'); sessionStorage.removeItem('lp_flash'); }
@@ -366,14 +413,31 @@
       if (sessionStorage.getItem('lp_2fa_asked')) return;
       sessionStorage.setItem('lp_2fa_asked', '1');
     } catch (_) { return; }
+    askSecurity();
+  }
+  async function askSecurity() {
     let me;
     try { me = await api('/api/auth/me'); } catch (_) { return; }
-    if (!me.totp.prompt || me.passkeys || $('#layer').childElementCount) return;
-    const handle = LP.dialog({ title: t('로그인을 더 안전하게'), body: `<p class="dlg-text">${esc(t('지금은 비밀번호만으로 로그인합니다. 이 탐색기는 서버의 파일을 읽고 바꿀 수 있으므로, 2단계 인증이나 패스키를 추가하는 것을 권장합니다.'))}</p>` });
+    const wantKey = me.passkey_prompt && passkey.supported(), wantTotp = me.totp.prompt;
+    if ((!wantKey && !wantTotp) || $('#layer').childElementCount) return;
+    const text = wantKey && wantTotp
+      ? '패스키는 비밀번호 없이 지문 · 얼굴 · 기기 잠금으로 로그인하게 해 주고, 2단계 인증은 비밀번호가 유출되어도 인증 앱의 코드 없이는 로그인할 수 없게 합니다. 이 탐색기는 서버의 파일을 읽고 바꿀 수 있으므로 둘 다 등록하기를 권장합니다.'
+      : wantKey ? '패스키를 등록하면 비밀번호 없이 지문 · 얼굴 · 기기 잠금으로 로그인할 수 있습니다. 가짜 사이트에서는 동작하지 않아 피싱에도 안전합니다.'
+        : '지금은 비밀번호만으로 로그인합니다. 이 탐색기는 서버의 파일을 읽고 바꿀 수 있으므로, 2단계 인증을 추가하는 것을 권장합니다.';
+    const handle = LP.dialog({ title: t(wantKey && wantTotp ? '패스키나 2단계 인증을 등록할까요?' : wantKey ? '패스키를 등록할까요?' : '2단계 인증을 등록할까요?'), body: `<p class="dlg-text">${esc(t(text))}</p>` });
+    const later = () => setTimeout(askSecurity, 500);
     LP.buttons(handle, [
       { label: t('다시 묻지 않기'), onClick: () => { api('/api/auth/totp/dismiss', { method: 'POST', body: {} }).catch(() => {}); handle.close(); } },
       { label: t('나중에'), onClick: () => handle.close() },
-      { label: t('지금 설정'), kind: 'primary', icon: 'shield', onClick: () => { handle.close(); open('security'); } },
+      ...(wantTotp ? [{ label: t('2단계 인증 등록'), kind: wantKey ? '' : 'primary', icon: 'shield', onClick: () => { handle.close(); enrollTotp(later); } }] : []),
+      ...(wantKey ? [{ label: t('패스키 등록'), kind: 'primary', icon: 'fingerprint', onClick: async () => {
+        handle.close();
+        try {
+          const ok = await form({ title: t('패스키 추가'), subtitle: t('이름을 정하면 브라우저가 지문 · 얼굴 · PIN 확인을 요청합니다.'), submitLabel: t('계속'),
+            fields: [{ name: 'name', label: t('패스키 이름'), value: device(navigator.userAgent), maxlength: 40, select: 'all' }], onSubmit: (v) => passkey.register(v.name.trim()) });
+          if (ok) { toast(t('패스키를 등록했습니다.'), 'success'); later(); }
+        } catch (error) { fail(error); }
+      } }] : []),
     ]);
   }
 

@@ -8,15 +8,20 @@
 #   2. installs uv (the Python manager) into your home folder if you do not have it
 #   3. downloads Linuxplorer into ~/linuxplorer (or updates it if it is already there)
 #   4. installs the Python dependencies into ~/linuxplorer/.venv
-#   5. asks for a login name, a password, the folder to browse and a port
-#   6. starts it in the background and prints its address
+#   5. asks for a login name, a password, the folder to browse, a port and whether to update automatically
+#   6. on a first install, registers it with PM2 so it keeps running, and prints its address. PM2 is installed
+#      first when it is missing, into your home folder (~/.local), and so is Node.js when the machine has none
+#      (official build from nodejs.org, checksum verified). No sudo. If PM2 cannot be set up, it is started
+#      in the background by the launcher instead.
 #
 # Options (environment variables):
 #   LINUXPLORER_DIR=/some/path   install somewhere else
 #   LINUXPLORER_YES=1            ask nothing: user "admin", generated password, your home folder, first free port from 8003
 #   LINUXPLORER_WEB=1            create the account in the browser instead (a one-time setup code is printed)
 #   LINUXPLORER_NO_START=1       install and configure only, do not start
-#   LINUXPLORER_SERVICE=1        also install a systemd user service, so it starts at login
+#   LINUXPLORER_SERVICE=1        install a systemd user service instead of PM2, so it starts at login
+#   LINUXPLORER_PM2=0            do not install or use PM2 (the launcher keeps it in the background)
+#   LINUXPLORER_AUTO_UPDATE=0    do not update automatically (default on a new install: on; also asked during setup)
 set -eu
 
 REPO="${LINUXPLORER_REPO:-https://github.com/yojun313/linuxplorer.git}"
@@ -56,7 +61,9 @@ if ! command -v uv >/dev/null 2>&1; then
   command -v uv >/dev/null 2>&1 || die "uv was installed but is not on PATH. Open a new terminal and run this installer again."
 fi
 
+first_install=1
 if [ -d "$DIR/.git" ]; then
+  first_install=0
   step "Updating Linuxplorer in $DIR"
   git -C "$DIR" pull --ff-only || say "Could not update automatically (local changes?). Continuing with the version on disk."
 elif [ -e "$DIR" ]; then
@@ -85,8 +92,11 @@ fi
 
 step "Starting Linuxplorer"
 if [ "${LINUXPLORER_SERVICE:-0}" = "1" ]; then ./linuxplorer service install
+elif [ "$first_install" = "1" ] && [ "${LINUXPLORER_PM2:-auto}" != "0" ]; then
+  # registered with PM2 right away; PM2 (and Node.js) go into the home folder when missing
+  ./linuxplorer pm2 --install || ./linuxplorer up
 else ./linuxplorer up
 fi
 say ""
 say "Open the address above in your browser and sign in."
-say "Manage it later with:  $DIR/linuxplorer {status|logs|down|update|service install|reset-password}"
+say "Manage it later with:  $DIR/linuxplorer {status|logs|down|update|pm2|service install|reset-password}"

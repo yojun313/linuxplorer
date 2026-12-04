@@ -31,8 +31,10 @@ The installer needs `git` and `curl`, and never uses sudo. It:
 
 1. installs [uv](https://docs.astral.sh/uv/) into your home folder if it is missing,
 2. downloads Linuxplorer into `~/linuxplorer` and installs its dependencies,
-3. asks for a login name, a password (typed twice, or press Enter to generate one), the folder to browse and a port,
-4. starts it in the background and prints its address.
+3. asks for a login name, a password (typed twice, or press Enter to generate one), the folder to browse, a port and whether to update automatically,
+4. on a first install, registers it with [PM2](https://pm2.keymetrics.io/) so it keeps running, and prints its address. When PM2 is missing it is installed into your home folder (`~/.local`), and so is Node.js when the machine has none (official build from nodejs.org, checksum verified). If PM2 cannot be set up, the launcher starts it in the background instead.
+
+After your first sign-in Linuxplorer offers to add a passkey and two-factor authentication.
 
 Then manage it with the launcher:
 
@@ -42,6 +44,7 @@ Then manage it with the launcher:
 ~/linuxplorer/linuxplorer down              # stop
 ~/linuxplorer/linuxplorer up                # start in the background
 ~/linuxplorer/linuxplorer update            # pull the latest version and restart
+~/linuxplorer/linuxplorer pm2               # keep it running with PM2 (--install: add PM2 if missing)
 ~/linuxplorer/linuxplorer service install   # start at login with systemd (no sudo)
 ~/linuxplorer/linuxplorer reset-password    # lost the password
 ~/linuxplorer/linuxplorer reset-2fa         # lost the phone: turn two-factor off, remove passkeys
@@ -68,7 +71,8 @@ uv sync
 ./linuxplorer start        # foreground; "up" runs it in the background
 ```
 
-- **PM2**: `pm2 start ecosystem.config.cjs`
+- **PM2**: `./linuxplorer pm2 --install` (or `pm2 start ecosystem.config.cjs`). `LINUXPLORER_PM2=0` keeps the installer from installing or using PM2.
+- **Automatic updates**: on by default on a new install (`LINUXPLORER_AUTO_UPDATE=0` or `./linuxplorer setup --auto-update off` turns it off); change it any time in Settings › About. Every hour (1–168 h) Linuxplorer fetches its own repository and, when there is a new version, installs the new version's modules first (`uv sync --frozen`), fast-forwards the code and restarts in place. It never touches a checkout with uncommitted changes, local commits that diverged, or a detached HEAD.
 - **Unattended**: `LINUXPLORER_YES=1` (user `admin`, generated password printed once, first free port from 8003), `LINUXPLORER_SERVICE=1` (also install the systemd user service), `LINUXPLORER_DIR=/path`, `LINUXPLORER_NO_START=1`.
 </details>
 
